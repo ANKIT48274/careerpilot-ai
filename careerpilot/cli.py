@@ -1103,7 +1103,7 @@ def cmd_gmail(args) -> int:
         from .gmail.alerts import sync_alerts
 
         result = sync_alerts(db, settings, query=args.query, limit=args.limit,
-                             dry_run=args.dry_run)
+                             dry_run=args.dry_run, max_imports=args.max_imports)
         emit(result, args.json,
              human="\n".join([
                  f"Checked {result['messages']} alert message(s); {result['new_messages']} new.",
@@ -1572,6 +1572,8 @@ def build_parser() -> argparse.ArgumentParser:
     q = sp.add_parser("sync"); q.add_argument("--limit", type=int, default=25); _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
     q = sp.add_parser("alerts", help="Ingest job-alert emails (read-only)"); q.add_argument("--limit", type=int, default=20)
     q.add_argument("--query"); q.add_argument("--dry-run", action="store_true")
+    q.add_argument("--max-imports", type=int, default=5,
+                   help="Jobs stored per run (default 5; raise it for a one-off backfill)")
     _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
     q = sp.add_parser("verify", help="Check read and send capability without sending")
     _add_json_flag(q); q.set_defaults(fn=cmd_gmail)

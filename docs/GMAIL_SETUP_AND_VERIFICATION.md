@@ -89,6 +89,19 @@ Send flag on: yes|no
 Send capability: yes|no
 ```
 
+## Alert ingestion
+
+`careerpilot gmail alerts` reads alert mail only; it never follows a link and
+never fetches a portal page. A listing is stored only when the email itself
+names the title, the company **and** the location; every other line becomes a
+manual action. Each run stores at most five jobs, so a first backfill can use an
+explicit larger batch:
+
+```bash
+careerpilot gmail alerts --dry-run            # report, write nothing
+careerpilot gmail alerts --max-imports 30     # one-off backfill
+```
+
 ## Sending policy
 
 Sending is off until **both** conditions hold:

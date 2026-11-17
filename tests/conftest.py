@@ -19,6 +19,15 @@ from careerpilot.store import seed_companies, seed_preferences, seed_sources
 @pytest.fixture()
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     data = tmp_path / "data"
+    # Never inherit the operator's real credentials from .env: every test is
+    # offline and starts from "nothing connected".
+    for name in (
+        "CAREERPILOT_GMAIL_CLIENT_FILE",
+        "CAREERPILOT_GMAIL_TOKEN_PATH",
+        "CAREERPILOT_GMAIL_ACCOUNT",
+        "CAREERPILOT_GMAIL_SEND_ENABLED",
+    ):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("CAREERPILOT_DATA_DIR", str(data))
     monkeypatch.setenv("CAREERPILOT_DASHBOARD_USER", "tester")
     monkeypatch.setenv("CAREERPILOT_DASHBOARD_PASSWORD", "a-long-test-password")

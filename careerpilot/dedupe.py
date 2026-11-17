@@ -43,11 +43,16 @@ def find_duplicate(db, job: NormalizedJob) -> DuplicateResult:
         if normalize_title(row["title"]) == target_title and _norm_loc(row["location"]) == _norm_loc(job.location):
             return DuplicateResult(True, "company_title_location", row["id"])
 
-    # Description similarity within the same company
+    # Description similarity within the same company. An alert-imported job has
+    # no description yet, so an empty fingerprint must not match another empty
+    # one or two unrelated postings at the same company would merge.
     target_tokens = token_set(job.description)
+    has_description = bool((job.description or "").strip())
     for row in candidates:
-        if row["fingerprint"] and job.fingerprint and row["fingerprint"] == job.fingerprint:
-            return DuplicateResult(True, "description_fingerprint", row["id"])
+        row_has_description = bool((row["description"] or "").strip())
+        if has_description and row_has_description:
+            if row["fingerprint"] and job.fingerprint and row["fingerprint"] == job.fingerprint:
+                return DuplicateResult(True, "description_fingerprint", row["id"])
         score = jaccard(target_tokens, token_set(row["description"]))
         if score >= 0.92:
             return DuplicateResult(True, f"description_similarity:{score:.2f}", row["id"])

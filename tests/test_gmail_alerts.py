@@ -164,6 +164,26 @@ class TestIngestion:
         assert capped
         assert len(result["imported"]) == 1
 
+    def test_two_listings_in_one_indeed_alert_become_two_jobs(self, connected, settings):
+        body = (
+            "Indeed Job Alert\n"
+            "2 new jobs\n\n"
+            "Penetration Tester\n"
+            "Acme Innovations - Pune, Maharashtra\n"
+            "Rs 30,000 - Rs 50,000 a month\n"
+            "https://in.indeed.com/rc/clk/dl?jk=aaaa1111&from=ja&qd=one\n\n"
+            "SOC Analyst\n"
+            "Beta Systems - Bhopal, Madhya Pradesh\n"
+            "https://in.indeed.com/rc/clk/dl?jk=bbbb2222&from=ja&qd=two\n"
+        )
+        client = FakeAlertClient([_message("m1", body=body,
+                                           sender="Indeed <donotreply@jobalert.indeed.com>")])
+        result = alerts.sync_alerts(connected, settings, client=client, max_imports=10)
+        stored = result["parsed_jobs"]
+        assert len(stored) == 2
+        assert {item["action"] for item in stored} == {"new"}
+        assert len({item["job_id"] for item in stored}) == 2
+
     def test_import_failure_does_not_abort_the_run(self, connected, settings, monkeypatch):
         def flaky(self, url):
             if "lever" in url:
@@ -237,3 +257,22 @@ class TestParsing:
             == "greenhouse"
         assert alerts.classify_link("https://www.naukri.com/job/1", sources) == "restricted"
         assert alerts.classify_link("https://example.test/job/1", sources) == "other"
+
+
+class TestAlertQuery:
+    """The Gmail search must match job alerts, not newsletters."""
+
+    def test_newsletter_senders_are_excluded(self):
+        query = alerts.DEFAULT_QUERY
+        assert "-from:(newsletters-noreply@linkedin.com" in query
+        assert "messaging-digest-noreply@linkedin.com" in query
+
+    def test_real_alert_senders_are_included(self):
+        query = alerts.DEFAULT_QUERY
+        assert "jobalert.indeed.com" in query
+        assert "match.indeed.com" in query
+        assert "jobalerts-noreply@linkedin.com" in query
+        assert "naukri" in query
+
+    def test_it_stays_inside_the_seven_day_window(self):
+        assert alerts.DEFAULT_QUERY.startswith("newer_than:7d")

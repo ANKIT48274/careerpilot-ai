@@ -70,3 +70,44 @@ class TestDuplicates:
             official_url="https://jobs.example.com/other/9",
         ))
         assert find_duplicate(db, candidate).duplicate is False
+
+    def test_two_alert_jobs_without_description_at_one_company_stay_distinct(self, db, make_job):
+        # Alert imports carry no description, so an empty fingerprint must not
+        # make the second posting look like the first one (real Indeed alerts
+        # list several roles from the same employer).
+        _stored(db, make_job(
+            company_name="Acme Corp",
+            title="SOC Analyst",
+            location="Pune, Maharashtra",
+            description="",
+        ))
+        second = normalize_job(make_job(
+            company_name="Acme Corp",
+            title="VAPT Intern",
+            location="Noida, Uttar Pradesh",
+            source_url="https://in.indeed.com/rc/clk/dl?jk=second",
+            official_url="https://in.indeed.com/rc/clk/dl?jk=second",
+            description="",
+        ))
+        assert find_duplicate(db, second).duplicate is False
+
+    def test_two_indeed_alert_links_are_separate_jobs(self, db, make_job):
+        first = _stored(db, make_job(
+            source_url="https://in.indeed.com/rc/clk/dl?jk=first&from=ja&qd=one",
+            official_url="https://in.indeed.com/rc/clk/dl?jk=first&from=ja&qd=one",
+            company_name="Alpha Ltd",
+            title="Security Engineer",
+            location="Pune, Maharashtra",
+            description="",
+        ))
+        second = _stored(db, make_job(
+            source_url="https://in.indeed.com/rc/clk/dl?jk=second&from=ja&qd=two",
+            official_url="https://in.indeed.com/rc/clk/dl?jk=second&from=ja&qd=two",
+            company_name="Beta Ltd",
+            title="Penetration Tester",
+            location="Bhopal, Madhya Pradesh",
+            description="",
+        ))
+        assert first["action"] == "new"
+        assert second["action"] == "new"
+        assert first["job_id"] != second["job_id"]

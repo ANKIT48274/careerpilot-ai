@@ -2,6 +2,58 @@
 
 All notable changes to CareerPilot AI.
 
+## 2.0.1 — 2026-11-18
+
+Alert ingestion fixes found by connecting a real mailbox. No new permissions,
+no new scopes, no change to the send path.
+
+### Fixed
+
+- **Duplicate postings were collapsed.** ``parse_listings`` keyed listings on
+  ``portal + path``; Indeed's digest uses ``in.indeed.com/rc/clk`` for every
+  posting, so a 10-job alert produced a single listing. The full URL is now the
+  identity, and a confident listing is additionally deduplicated on
+  ``title + company`` because the same posting appears with different tracking
+  links.
+- **Opaque single-posting links were ignored.** ``cts.indeed.com/v3/<blob>``
+  matches no path hint and no query key, so single-job match emails produced
+  nothing. A long opaque path segment is now treated as a posting link.
+- **``Company - City, State`` was swallowed as a location.** The pair is split
+  into company and location, including LinkedIn's ``Company · Location`` form.
+- **Feedback links became jobs.** ``No:``/``Maybe:``/``Yes:``/``Unsubscribe:``/
+  ``Edit alert:``/``Manage email settings:`` lines are skipped.
+- **A company containing a country name was read as a place.**
+  ``Cravita Technologies India`` is a company; a line with a company suffix is
+  no longer a location candidate.
+- **Label and badge lines became companies.** ``Easily apply``,
+  ``Actively recruiting``, ``4d``, ``Introduction``, ``Remote jobs``,
+  ``jobs in 452001``, ``X and more`` and similar are rejected.
+- **Partial listings were imported.** A listing is now stored only when title,
+  company *and* location were all identified; anything less stays a manual
+  action instead of inventing a field.
+- **Every Indeed alert imported as one job.** ``canonicalize_url`` dropped the
+  ``jk`` posting id, so all ``in.indeed.com/rc/clk/dl?jk=…`` links shared one
+  dedupe key and the first job absorbed the rest. ``jk``/``vjk`` are now part of
+  the canonical URL; a 23-listing run produced 19 distinct jobs.
+- **Two alert jobs at one company merged.** An alert import has no description,
+  so two empty fingerprints compared equal. Description fingerprinting now
+  requires text on both sides.
+
+### Changed
+
+- **Alert search is narrower.** ``DEFAULT_QUERY`` excludes LinkedIn newsletter
+  and messaging-digest senders (which carry no postings) and matches LinkedIn
+  through its alert address; Indeed is matched on its alert senders.
+- **Import batch size is explicit.** ``gmail alerts --max-imports N`` overrides
+  the default five-per-run cap for a one-off backfill.
+- Tests no longer inherit ``CAREERPILOT_GMAIL_*`` from the developer's ``.env``.
+
+### Tests
+
+- 459 → **480**: real Indeed digest, Indeed single-match, LinkedIn digest,
+  conservative-import and Indeed-URL-identity regressions, plus alert-query
+  assertions.
+
 ## 2.0.0 — 2026-11-18
 
 Final v2.0 consolidation. Adds the connection-honesty layer, structured

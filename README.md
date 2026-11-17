@@ -193,7 +193,7 @@ Version 2.0.0, database schema v5. Discovery, matching, tracking, outreach
 drafts, reporting, backup, the dashboard, application preparation,
 published-email extraction, email applications, job-alert parsing, the
 connection matrix and the Resume Harness headless handoff are implemented and
-covered by **459 offline tests**.
+covered by **480 offline tests**.
 
 Gmail OAuth, approval-gated sending, reply detection and job-alert ingestion are
 implemented; the live connection still needs your Desktop-app OAuth client and

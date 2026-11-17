@@ -25,7 +25,7 @@ the duplicate blocked, the message id recorded, a recruiter reply detected, the
 tracker updated, WhatsApp status reported and the dashboard rendered. Nothing
 leaves the machine.
 
-Latest run: **459 passed** (2026-11-18).
+Latest run: **480 passed** (2026-11-18).
 
 ## Coverage by area
 

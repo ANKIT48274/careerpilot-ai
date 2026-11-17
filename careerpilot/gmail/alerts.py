@@ -17,11 +17,20 @@ from ..connectors import ManualImportConnector, detect_restricted_platform
 from ..db import Database, now_iso
 from .auth import GmailAuthError, connected_client, connection_metadata, update_metadata
 
+# Only actual job alerts. A bare ``from:linkedin`` also matches newsletters and
+# messaging digests, which carry no postings; those senders are excluded and
+# LinkedIn is matched through its alert address only.
 DEFAULT_QUERY = (
-    "newer_than:7d ("
-    "from:(naukri OR linkedin OR indeed OR foundit OR instahyre OR cutshort OR hirist "
-    "OR iimjobs OR timesjobs OR freshersworld OR apna OR wellfound OR glassdoor) "
-    "OR subject:(\"job alert\" OR \"new jobs\" OR \"jobs for you\"))"
+    "newer_than:7d "
+    "-from:(newsletters-noreply@linkedin.com OR messaging-digest-noreply@linkedin.com) "
+    "("
+    "from:(naukri OR foundit OR instahyre OR cutshort OR hirist OR iimjobs OR timesjobs "
+    "OR freshersworld OR apna OR wellfound OR glassdoor) "
+    "OR from:(jobalert.indeed.com OR match.indeed.com OR alert.indeed.com) "
+    "OR from:(jobalerts-noreply@linkedin.com OR jobs-noreply@linkedin.com) "
+    "OR subject:(\"job alert\" OR \"jobs for you\" OR \"new jobs\" OR \"new job\" "
+    "OR \"vacancies\" OR \"job opportunity\" OR \"recommended jobs\")"
+    ")"
 )
 
 URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+")
@@ -117,7 +126,7 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
             links = extract_links(text or snippet)
             portal_listings = parse_listings(text or snippet, known_locations=locations)
             structured_urls = {item["url"] for item in portal_listings
-                               if item["confidence"] in {"high", "medium"}}
+                               if item["confidence"] == "high"}
             checked += 1
 
             if not db.one("SELECT 1 FROM gmail_message WHERE message_id = ?", (message_id,)):
@@ -173,10 +182,10 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
                                    "reason": "portal requires manual import; not fetched"})
 
             for listing in portal_listings:
-                if listing["confidence"] not in {"high", "medium"}:
+                if listing["confidence"] != "high":
                     manual.append({
                         "url": listing["url"], "kind": listing["portal"],
-                        "reason": listing.get("reason") or "title or company not identifiable",
+                        "reason": listing.get("reason") or "title, company or location not identifiable",
                     })
                     continue
                 if dry_run or len(imported) + len(parsed) >= max_imports:

@@ -73,3 +73,14 @@ class TestCanonicalisation:
 
     def test_different_jobs_stay_different(self):
         assert canonicalize_url("https://example.com/jobs/1") != canonicalize_url("https://example.com/jobs/2")
+
+    def test_indeed_posting_id_is_kept(self):
+        first = "https://in.indeed.com/rc/clk/dl?jk=4b68e0ef&from=ja&qd=tokenone"
+        second = "https://in.indeed.com/rc/clk/dl?jk=e084b9ca&from=ja&qd=tokentwo"
+        assert canonicalize_url(first) != canonicalize_url(second)
+        assert "jk=4b68e0ef" in canonicalize_url(first)
+
+    def test_indeed_tracking_outside_the_id_is_ignored(self):
+        a = "https://in.indeed.com/rc/clk/dl?jk=4b68e0ef&from=ja&qd=one"
+        b = "https://in.indeed.com/rc/clk/dl?jk=4b68e0ef&from=ja&qd=two"
+        assert canonicalize_url(a) == canonicalize_url(b)

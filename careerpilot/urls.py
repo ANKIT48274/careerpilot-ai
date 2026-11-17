@@ -117,7 +117,9 @@ def canonicalize_url(url: str) -> str:
     if len(path) > 1 and path.endswith("/"):
         path = path.rstrip("/")
     # Drop tracking params, keep meaningful ones (gh_jid, id, jobId).
-    keep = {"gh_jid", "id", "jobid", "job_id", "ashby_jid", "lever-source"}
+    # ``jk``/``vjk`` are Indeed posting ids: every alert redirect shares the
+    # path ``/rc/clk/dl``, so without them all postings collapse into one job.
+    keep = {"gh_jid", "id", "jobid", "job_id", "ashby_jid", "lever-source", "jk", "vjk"}
     pairs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=False)
     kept = sorted((k, v) for k, v in pairs if k.lower() in keep)
     query = urllib.parse.urlencode(kept)
