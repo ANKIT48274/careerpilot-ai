@@ -737,6 +737,66 @@ def cmd_resume(args) -> int:
         packet = build_packet(db, args.application_id)
         emit(packet.to_dict(), args.json, human=packet_markdown(packet))
         return EXIT_OK
+    if args.action == "prepare":
+        from integrations.resume_harness import ResumeHarnessConnector
+        from integrations.resume_harness.generate import (
+            HarnessError, HarnessRunner, prepare,
+        )
+
+        connector = ResumeHarnessConnector(
+            harness_dir=settings.resume_harness_dir,
+            python=settings.resume_harness_python,
+            person=settings.resume_harness_person or None,
+        )
+        try:
+            person = args.person or connector.resolve_person()
+            runner = HarnessRunner(harness_dir=settings.resume_harness_dir,
+                                   python=settings.resume_harness_python)
+            result = prepare(db, args.application_id, person=person, runner=runner,
+                             settings=settings, company_slug=args.company_slug)
+        except HarnessError as exc:
+            emit({"error": str(exc)}, args.json, human=f"BLOCKED: {exc}")
+            return EXIT_BLOCKED
+        packet = result.pop("packet", "")
+        emit(result, args.json, human="\n".join([
+            f"Resume Harness prepared for application {result['application_id']}",
+            f"Person: {result['person']}",
+            f"Company: {result['company_slug']}",
+            f"Job: {result['job_slug']}",
+            f"Harness application: {result['rh_app_id']}",
+            f"Start menu saved: {result['settings']}",
+            f"Files: {len(result['files'])} listed",
+            "",
+            "Next: author the resume text inside Resume Harness (app save resume-md),",
+            f"then run: careerpilot resume generate {result['application_id']}",
+        ]))
+        return EXIT_OK
+    if args.action == "generate":
+        from integrations.resume_harness.generate import HarnessError, HarnessRunner, generate
+
+        runner = HarnessRunner(harness_dir=settings.resume_harness_dir,
+                               python=settings.resume_harness_python)
+        try:
+            result = generate(db, args.application_id, runner=runner, paper=args.paper,
+                              pages=args.pages,
+                              include_cover_letter=(args.cover_letter == "on"))
+        except HarnessError as exc:
+            emit({"error": str(exc)}, args.json, human=f"BLOCKED: {exc}")
+            return EXIT_BLOCKED
+        status = result.get("status")
+        human = [f"Status: {status}"]
+        if result.get("verified"):
+            human.append("Verified files:")
+            human.extend(f"  {kind}: {path}" for kind, path in result["verified"].items())
+        if result.get("missing_files"):
+            human.append("Missing after generation: " + ", ".join(result["missing_files"]))
+        if result.get("error"):
+            human.append(f"Reason: {result['error']}")
+        human.append("")
+        human.append("A resume is only marked RESUME_READY after truth, lint and ATS checks "
+                     "pass and the exported file exists on disk.")
+        emit(result, args.json, human="\n".join(human))
+        return EXIT_OK if status == "resume_ready" else EXIT_BLOCKED
     raise CLIError(f"unknown resume action: {args.action}")
 
 
@@ -1047,12 +1107,69 @@ def cmd_gmail(args) -> int:
         emit(result, args.json,
              human="\n".join([
                  f"Checked {result['messages']} alert message(s); {result['new_messages']} new.",
-                 f"Imported {len(result['imported'])} job(s).",
+                 f"Imported {len(result['imported'])} ATS job(s).",
+                 f"Parsed {len(result.get('parsed_jobs') or [])} portal alert job(s).",
                  f"Manual actions: {len(result['manual_actions'])}"
                  + (" (dry run)" if result["dry_run"] else ""),
              ]))
         return EXIT_OK
+    if args.action == "verify":
+        from .gmail.verify import verify as verify_gmail
+
+        result = verify_gmail(settings, db)
+        human = [
+            f"Client file: {'ok' if result['configured'] else 'missing'}",
+            f"Account: {result['account'] or 'not connected'}",
+            f"Read (job alerts, replies): {'yes' if result['read']['available'] else 'no'}",
+            f"Send scope granted: {'yes' if result['send']['scope_granted'] else 'no'}",
+            f"Send flag on: {'yes' if result['send']['flag_enabled'] else 'no'}",
+            f"Send capability: {'yes' if result['send']['available'] else 'no'}",
+            "",
+            "No email was sent. A live send test needs a candidate-supplied test address "
+            "and explicit confirmation.",
+        ]
+        for check in result["checks"]:
+            if not check["ok"]:
+                reason = check.get("reason") or "not available"
+                human.append(f"MISSING: {check['check']} — {reason}")
+        emit(result, args.json, human="\n".join(human))
+        return EXIT_OK if result["ok"] else EXIT_BLOCKED
     raise CLIError(f"unknown gmail action: {args.action}")
+
+
+def cmd_connections(args) -> int:
+    settings, db = _db()
+    from .connections import build as build_connections
+
+    data = build_connections(settings, db, probe_harness=not args.no_probe)
+    if args.json:
+        emit(data, True)
+        return EXIT_OK
+
+    def yn(value: Any) -> str:
+        return "n/a" if value is None else ("yes" if value else "no")
+
+    header = (f"{'Platform':30} {'State':19} {'Impl':4} {'Conf':4} {'Conn':4} "
+              f"{'Auth':4} {'Live':4}")
+    lines = [header, "-" * 82]
+    for row in data["rows"]:
+        lines.append(
+            f"{row['name'][:30]:30} {row['state']:19} {yn(row['implemented']):4} "
+            f"{yn(row['configured']):4} {yn(row['connected']):4} {yn(row['authorized']):4} "
+            f"{yn(row['live_tested']):4}"
+        )
+    summary = data["summary"]
+    lines.append("")
+    lines.append(f"{summary['platforms']} platforms registered; "
+                 f"{summary['connected']} connected; {summary['live_tested']} live-tested; "
+                 f"{summary['needs_action']} need your action.")
+    pending = [row for row in data["rows"] if row.get("action") and row["state"] != "LIVE_TESTED"]
+    if pending:
+        lines.append("")
+        lines.append("Next action per platform:")
+        lines.extend(f"- {row['name']}: {row['action']}" for row in pending)
+    emit(data, False, human="\n".join(lines))
+    return EXIT_OK
 
 
 def cmd_interviews(args) -> int:
@@ -1361,6 +1478,17 @@ def build_parser() -> argparse.ArgumentParser:
     q = sp.add_parser("attach"); q.add_argument("handoff_id"); q.add_argument("--ref", required=True); q.set_defaults(fn=cmd_resume)
     q = sp.add_parser("status"); q.set_defaults(fn=cmd_resume)
     q = sp.add_parser("packet"); q.add_argument("application_id"); q.set_defaults(fn=cmd_resume)
+    q = sp.add_parser("prepare", help="Create company/job/application in Resume Harness")
+    q.add_argument("application_id")
+    q.add_argument("--person")
+    q.add_argument("--company-slug")
+    _add_json_flag(q); q.set_defaults(fn=cmd_resume)
+    q = sp.add_parser("generate", help="Run truth, lint, build, ATS check and export")
+    q.add_argument("application_id")
+    q.add_argument("--paper", choices=["a4", "letter"], default="a4")
+    q.add_argument("--pages", type=int, choices=[1, 2, 3], default=1)
+    q.add_argument("--cover-letter", choices=["on", "off"], default="off")
+    _add_json_flag(q); q.set_defaults(fn=cmd_resume)
 
     p = sub.add_parser("outreach", help="Recruiter outreach drafts")
     sp = p.add_subparsers(dest="action", required=True)
@@ -1445,6 +1573,12 @@ def build_parser() -> argparse.ArgumentParser:
     q = sp.add_parser("alerts", help="Ingest job-alert emails (read-only)"); q.add_argument("--limit", type=int, default=20)
     q.add_argument("--query"); q.add_argument("--dry-run", action="store_true")
     _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
+    q = sp.add_parser("verify", help="Check read and send capability without sending")
+    _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
+
+    p = sub.add_parser("connections", help="Per-platform connection status")
+    p.add_argument("--no-probe", action="store_true", help="Skip the Resume Harness probe")
+    _add_json_flag(p); p.set_defaults(fn=cmd_connections)
 
     p = sub.add_parser("interviews", help="Interview preparation")
     sp = p.add_subparsers(dest="action", required=True)

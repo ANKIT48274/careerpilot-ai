@@ -866,6 +866,27 @@ async def report_monthly(request: Request):
     return RedirectResponse("/reports", status_code=303)
 
 
+# --------------------------------------------------------------- connections
+@app.get("/connections", response_class=HTMLResponse)
+def connections_page(request: Request):
+    session = _require(request)
+    db = _db()
+    from ..connections import build as build_connections
+
+    data = build_connections(settings, db, probe_harness=True)
+    return _render(request, "connections.html", session, data=data,
+                   gmail=gmail_auth.status(settings, db))
+
+
+@app.get("/api/connections")
+def api_connections(request: Request):
+    _require(request)
+    db = _db()
+    from ..connections import build as build_connections
+
+    return JSONResponse(build_connections(settings, db, probe_harness=True))
+
+
 # --------------------------------------------------------------- automation
 @app.get("/automation", response_class=HTMLResponse)
 def automation_page(request: Request):

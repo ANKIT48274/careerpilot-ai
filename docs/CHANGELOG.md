@@ -2,6 +2,58 @@
 
 All notable changes to CareerPilot AI.
 
+## 2.0.0 — 2026-11-18
+
+Final v2.0 consolidation. Adds the connection-honesty layer, structured
+job-alert parsing, headless Resume Harness setup/generation and a Gmail
+capability self-check. No backend account was connected in this environment and
+none is reported as connected.
+
+### Added
+
+- **Connection matrix** (`careerpilot/connections.py`, `careerpilot connections`,
+  dashboard `/connections`, JSON `/api/connections`): five independent facts per
+  platform (implemented / configured / connected / authorized / live tested) and
+  a fixed status vocabulary. A platform cannot be shown as `CONNECTED` without a
+  real signal; `tests/test_connections.py` enforces this.
+- **Portal alert parsing** (`careerpilot/gmail/alert_parse.py`): job-alert
+  emails from Naukri, LinkedIn, Indeed, Foundit, Hirist, TimesJobs, Freshersworld
+  and similar are parsed into title, company, location and employment type.
+  Requires both a title and a company; otherwise the link stays a manual action.
+  The portal page is never fetched. Low-confidence links never become jobs.
+- **Alert ingestion upgrade** (`careerpilot/gmail/alerts.py`): structured
+  listings are stored with a portal `source_platform`, deduped, capped and marked
+  as partial listings; dry-run and cap deferrals are reported separately from
+  manual actions.
+- **Resume Harness headless integration**
+  (`integrations/resume_harness/generate.py`, `careerpilot resume prepare|generate`):
+  creates the company/job/application through the documented CLI, saves the
+  start menu, then runs `truth → lint → build → check → export`. A resume is only
+  marked `RESUME_READY` when truth, lint and the ATS check pass and the exported
+  file exists on disk. Ambiguous harness matches stop and ask the candidate.
+- **Gmail capability check** (`careerpilot/gmail/verify.py`,
+  `careerpilot gmail verify`): reports read and send capability separately,
+  validates the Desktop-app client file, and never sends.
+- **Tests**: 402 → 457 (`test_alert_parse`, `test_connections`,
+  `test_resume_generate`, `test_gmail_verify`, extended pipeline and alert tests).
+- **Documentation**: FINAL_INTEGRATION_AUDIT, PLATFORM_CONNECTION_MATRIX,
+  GMAIL_SETUP_AND_VERIFICATION, LINKEDIN_INTEGRATION, NAUKRI_INTEGRATION,
+  INDEED_INTEGRATION, WHATSAPP_INTEGRATION, REQUIRED_USER_ACTIONS,
+  FINAL_TEST_REPORT; `.env.example` completed.
+
+### Changed
+
+- Version 2.0.0 (package and pyproject); schema remains v5.
+- `gmail alerts` human output reports parsed portal jobs separately from ATS
+  imports.
+
+### Fixed
+
+- Alert messages without a MIME type on the payload are still decoded.
+- HTML alert bodies keep anchor `href` values, so portal links are not lost.
+- A company line that merely contains a role word ("Acme Security") is no longer
+  mistaken for the job title.
+
 ## 1.3.0 — 2026-11-17
 
 Extends CareerPilot to the v2.0 specification: India-wide coverage, published

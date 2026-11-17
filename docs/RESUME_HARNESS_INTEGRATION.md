@@ -1,17 +1,24 @@
 # Resume Harness integration
 
-CareerPilot AI and the Resume Harness are **independent projects**. This
-integration is deliberately narrow: one read-only profile projection and one
-manual job-packet handoff.
+CareerPilot AI and the Resume Harness are **independent projects**. The
+integration uses the harness's documented CLI only:
+
+- read-only profile projection;
+- manual job-packet handoff;
+- **headless setup** of the company / job / application records;
+- **document generation** through the harness's own truth → lint → build →
+  check → export commands, with the exported file verified on disk.
+
+Resume *writing* stays in the harness. CareerPilot never authors resume text.
 
 ## Hard boundary
 
 CareerPilot never:
 
-- writes to `~/resume-harness` (scripts, skills, `AGENTS.md`, config, schema,
-  data, generated files);
+- edits `~/resume-harness` files (scripts, skills, `AGENTS.md`, config, schema);
 - reads `contact.json`, `contact-form.txt`, or generated documents;
-- runs a harness command that creates, updates, or deletes anything;
+- invents a harness command or an undocumented endpoint;
+- marks a resume ready without a verified file;
 - submits an application or sends a resume anywhere.
 
 The harness never depends on CareerPilot. Removing CareerPilot leaves the
@@ -121,6 +128,64 @@ The packet never contains candidate contact details
 
 CareerPilot never invents a resume reference and never marks a resume ready on
 an unverified path.
+
+## Headless setup and generation (v2.0)
+
+The harness already exposes everything needed to prepare an application and
+render its documents. `integrations/resume_harness/generate.py` drives those
+documented commands with a fixed argument vector.
+
+### `careerpilot resume prepare <application-id>`
+
+Runs, in order:
+
+```text
+company find <name>                 (or company create --name <name>)
+job find <company> --title --jd-file (or job create --title --jd-file --url)
+app find <person> --company --job    (or app create --company --job)
+app settings <person> <app> --region india --pages 1 --paper a4 --photo off                             --cover-letter off --apply-routes on --cv off
+app files <person> <app>
+```
+
+- The JD file is the job packet written by `resume handoff`.
+- The start menu matches the operator's saved defaults.
+- `rh_person` and `rh_app_id` are stored on `resume_handoff`; the packet path is
+  preserved.
+- If the harness reports a **similar title with different text**, CareerPilot
+  stops and asks you to decide. It never guesses whether two postings are the
+  same job.
+
+### `careerpilot resume generate <application-id>`
+
+Runs, in order:
+
+```text
+truth  <person> <app>
+lint   <person> <app>
+build  <person> <app> --paper a4 --pages 1
+check  <person> <app> --pdf <built pdf> --max-pages 1
+export <person> <app>
+```
+
+Result handling:
+
+| Outcome | Handoff status | Application status |
+| --- | --- | --- |
+| All checks pass **and** the PDF/DOCX exists on disk | `resume_ready` | `RESUME_READY` + `resume_ref` |
+| Documents built, a check failed | `built_needs_review` | unchanged |
+| Build failed | `harness_error` | unchanged |
+| No output file could be verified | `build_needs_review` | unchanged |
+
+The PDF is preferred; DOCX is accepted when no TeX engine produced a PDF. The
+LaTeX source and Overleaf zip paths are recorded when present.
+
+### What is still manual
+
+`rh.py` has no command that writes resume text from a job description. The
+harness authors the resume through its own agent workflow
+(`app save resume-md`). CareerPilot cannot and does not fill that gap. If no
+resume text exists yet, `resume generate` fails inside `truth`/`build` and
+reports it; nothing is fabricated.
 
 ## What the harness still owns
 

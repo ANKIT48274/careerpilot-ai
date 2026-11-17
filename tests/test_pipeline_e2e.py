@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from careerpilot import apply as workflow
-from careerpilot import email_routes, whatsapp
+from careerpilot import connections, email_routes, whatsapp
 from careerpilot import roles as taxonomy
 from careerpilot.gmail import auth as gmail_auth
 from careerpilot.gmail.alerts import sync_alerts
@@ -21,6 +21,7 @@ from careerpilot.matching import analyze_job
 from careerpilot.models import CandidateEvidence
 from careerpilot.normalize import normalize_job
 from careerpilot.outreach import approve_draft
+from careerpilot.scheduler import run_daily
 from careerpilot.security import COOKIE_NAME
 from careerpilot.store import store_job
 from careerpilot.tracker import get_application
@@ -437,3 +438,72 @@ class TestAlertIngestionInPipeline:
         assert result["messages"] == 1
         assert result["imported"] == []
         assert any(item["kind"] == "restricted" for item in result["manual_actions"])
+
+
+class TestPortalAlertsAndOperations:
+    """S-T: structured portal alerts, scheduler dry run and connection honesty."""
+
+    ALERT = (
+        "Your job alert for Cybersecurity\n\n"
+        "Cybersecurity Analyst\nAcme Technologies Pvt Ltd\nMumbai, Maharashtra\n"
+        "https://www.naukri.com/job-listings-cybersecurity-analyst-acme-1\n\n"
+        "Penetration Testing Intern\nBeta Secure Labs\nBengaluru, India\n"
+        "https://www.linkedin.com/jobs/view/9876543210/\n"
+    )
+
+    def _client(self, body: str) -> FakeGmail:
+        encoded = base64.urlsafe_b64encode(body.encode()).decode("ascii")
+        client = FakeGmail()
+        client.search_results = ["alert-portal-1"]
+        client.messages = {"alert-portal-1": {
+            "id": "alert-portal-1", "threadId": "t-portal",
+            "snippet": body[:120],
+            "payload": {"headers": [
+                {"name": "From", "value": "alerts@naukri.com"},
+                {"name": "To", "value": ACCOUNT},
+                {"name": "Subject", "value": "Job alert: cybersecurity"},
+            ], "body": {"data": encoded}},
+        }}
+        return client
+
+    def test_s_portal_alert_block_is_imported_as_jobs(self, db, settings):
+        gmail_auth._save_metadata(db, account=ACCOUNT)
+        result = sync_alerts(db, settings, client=self._client(self.ALERT))
+        assert result["imported"] == []
+        assert len(result["parsed_jobs"]) == 2
+        stored = {row["source_platform"] for row in db.query("SELECT source_platform FROM job")}
+        assert stored == {"naukri", "linkedin"}
+        job = db.one("SELECT * FROM job WHERE source_platform = 'naukri'")
+        assert job["company_name"] == "Acme Technologies Pvt Ltd"
+        assert job["location"] == "Mumbai, Maharashtra"
+        assert job["application_url"].startswith("https://www.naukri.com/")
+
+    def test_s_second_sync_does_not_duplicate_portal_jobs(self, db, settings):
+        gmail_auth._save_metadata(db, account=ACCOUNT)
+        sync_alerts(db, settings, client=self._client(self.ALERT))
+        second = sync_alerts(db, settings, client=self._client(self.ALERT))
+        assert all(item["action"] == "duplicate" for item in second["parsed_jobs"])
+        assert db.count("job") == 2
+
+    def test_t_scheduler_dry_run_stores_nothing(self, db, settings, monkeypatch):
+        seen: dict[str, object] = {}
+
+        def fake_scan(db_, settings_, *, limit_per_source=None, dry_run=False):
+            seen["dry_run"] = dry_run
+            seen["limit"] = limit_per_source
+            return {"sources": 0, "seen": 0, "new": 0, "updated": 0, "failed": 0}
+
+        monkeypatch.setattr("careerpilot.scheduler.scan_jobs", fake_scan)
+        before = db.count("job")
+        report = run_daily(db, settings, dry_run=True, scan_limit=5)
+        assert report["dry_run"] is True
+        assert seen["dry_run"] is True
+        assert db.count("job") == before
+
+    def test_t_connection_matrix_matches_the_dry_run_state(self, db, settings):
+        data = connections.build(settings, db, probe_harness=False)
+        gmail = next(row for row in data["rows"] if row["id"] == "gmail")
+        assert gmail["connected"] is False
+        scheduler = next(row for row in data["rows"] if row["id"] == "scheduler")
+        assert scheduler["capabilities"]["enabled"] is False
+        assert all(row["state"] in data["status_legend"] for row in data["rows"])

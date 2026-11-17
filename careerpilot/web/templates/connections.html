@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Connections · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Connections</h1>
+    <div class="sub">What is implemented, what is configured, and what your account has actually authorized.
+      Code existing is never reported as connected.</div></div>
+</div>
+
+<div class="grid cols-4">
+  <div class="card stat"><div class="n">{{ data.summary.platforms }}</div><div class="l">Platforms</div></div>
+  <div class="card stat"><div class="n">{{ data.summary.connected }}</div><div class="l">Connected</div></div>
+  <div class="card stat"><div class="n">{{ data.summary.live_tested }}</div><div class="l">Live tested</div></div>
+  <div class="card stat {% if data.summary.needs_action %}warn{% endif %}">
+    <div class="n">{{ data.summary.needs_action }}</div><div class="l">Need your action</div></div>
+</div>
+
+<p class="small muted" style="margin-top:.6rem">
+  Status vocabulary: {{ data.status_legend|join(' → ') }}. Generated {{ data.generated_at[:19] }}
+  (Asia/Kolkata) for CareerPilot {{ data.app_version }}, schema v{{ data.schema_version }}.
+  JSON API: <code>/api/connections</code>.
+</p>
+
+{% set groups = {'job_source': 'Job discovery sources', 'service': 'Accounts and services'} %}
+{% for group_id, group_label in groups.items() %}
+<section class="card" style="margin-top:1rem">
+  <h2>{{ group_label }}</h2>
+  <div class="table-wrap"><table>
+    <thead><tr>
+      <th>Platform</th><th>Method</th><th>State</th><th>Impl</th><th>Configured</th>
+      <th>Connected</th><th>Authorized</th><th>Live tested</th><th>Last sync</th>
+      <th>Jobs</th><th>What is missing</th>
+    </tr></thead>
+    <tbody>
+    {% for row in data.rows if row.group == group_id %}
+    <tr>
+      <td><strong>{{ row.name }}</strong>{% if row.last_error %}<br><span class="small" style="color:var(--danger)">{{ row.last_error[:120] }}</span>{% endif %}</td>
+      <td class="small">{{ row.method }}</td>
+      <td><span class="badge {% if row.state in ('LIVE_TESTED','AUTHORIZED') %}good{% elif row.state in ('CONNECTED','CONFIGURED') %}info{% elif row.state == 'PARTIALLY_AVAILABLE' %}warn{% else %}bad{% endif %}">{{ row.state }}</span></td>
+      <td>{{ 'yes' if row.implemented else 'no' }}</td>
+      <td>{{ 'n/a' if row.configured is none else ('yes' if row.configured else 'no') }}</td>
+      <td>{{ 'n/a' if row.connected is none else ('yes' if row.connected else 'no') }}</td>
+      <td>{{ 'n/a' if row.authorized is none else ('yes' if row.authorized else 'no') }}</td>
+      <td>{{ 'yes' if row.live_tested else 'no' }}</td>
+      <td class="small nowrap">{{ (row.last_sync or '—')[:16] }}</td>
+      <td>{{ row.jobs_stored if row.jobs_stored is defined else '—' }}</td>
+      <td class="small">
+        {% if row.missing %}<ul class="plain">{% for item in row.missing %}<li>{{ item }}</li>{% endfor %}</ul>{% else %}—{% endif %}
+        {% if row.action and not row.missing %}<div class="muted">{{ row.action }}</div>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody></table></div>
+</section>
+{% endfor %}
+
+<section class="card" style="margin-top:1rem">
+  <h2>Capabilities</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Platform</th><th>Discovery</th><th>Apply route</th><th>Messaging</th><th>Capabilities</th></tr></thead>
+    <tbody>
+    {% for row in data.rows %}
+    <tr>
+      <td><strong>{{ row.name }}</strong></td>
+      <td class="small">{{ row.discovery }}</td>
+      <td class="small">{{ row.apply }}</td>
+      <td class="small">{{ row.messaging }}</td>
+      <td class="small">
+        {% if row.capabilities %}
+          {% for key, value in row.capabilities.items() %}
+            <span class="chip {% if value %}hit{% else %}miss{% endif %}">{{ key }}</span>
+          {% endfor %}
+        {% else %}<span class="muted">{{ row.notes }}</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody></table></div>
+</section>
+
+<section class="card" style="margin-top:1rem">
+  <h2>What to do next</h2>
+  {% set pending = data.rows | selectattr('missing') | list %}
+  {% if pending %}
+  <ol>
+    {% for row in pending %}
+    <li><strong>{{ row.name }}</strong> — {{ row.action or 'complete the missing items above' }}
+      {% if row.missing %}<div class="small muted">{{ row.missing|join('; ') }}</div>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}<p class="muted">Every platform has what it needs.</p>{% endif %}
+  <p class="small muted">Full instructions: <code>docs/REQUIRED_USER_ACTIONS.md</code>. Nothing on this page
+    starts an OAuth consent flow, sends an email or enables the scheduler.</p>
+</section>
+{% endblock %}

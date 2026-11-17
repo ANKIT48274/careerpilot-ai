@@ -25,7 +25,7 @@ the duplicate blocked, the message id recorded, a recruiter reply detected, the
 tracker updated, WhatsApp status reported and the dashboard rendered. Nothing
 leaves the machine.
 
-Latest run: **402 passed**.
+Latest run: **457 passed** (2026-11-18).
 
 ## Coverage by area
 
@@ -51,6 +51,10 @@ Latest run: **402 passed**.
 | `tests/test_email_routes.py` | Address extraction, mailbox classification, explicit-instruction requirement, domain confidence, dedupe, idempotent recording |
 | `tests/test_apply.py` | Mode validation, `ENABLE AUTO APPLY` phrase, eligibility gates, prepare/approve/send, duplicates, queue guards |
 | `tests/test_hiring_posts.py` | Post parsing, missing facts stay missing, non-application addresses, recording, untrusted-text flags |
+| `tests/test_alert_parse.py` | Portal alert parsing: portal detection, block extraction, title/company disambiguation, HTML bodies, injection safety |
+| `tests/test_connections.py` | Connection matrix honesty, status vocabulary, dashboard page and JSON API |
+| `tests/test_resume_generate.py` | Headless harness prepare/generate with a scripted runner, file verification, failure paths |
+| `tests/test_gmail_verify.py` | Gmail read vs send capability, client-file validation, broken token |
 | `tests/test_gmail_alerts.py` | Alert query, dry run, restricted portals never fetched, import cap, message category, failure isolation |
 | `tests/test_whatsapp.py` | Disabled default, credential/template gates, template payload, mocked transport, token never echoed |
 | `tests/test_pipeline_e2e.py` | Spec cases A–R over mock jobs: discovery, routes, handoff, draft, controlled send, duplicate, reply, tracker, dashboard |

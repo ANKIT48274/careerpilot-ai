@@ -47,9 +47,10 @@ def message_text(message: dict[str, Any]) -> str:
     chunks: list[str] = []
 
     def walk(part: dict[str, Any]) -> None:
-        mime = str(part.get("mimeType") or "")
+        mime = str(part.get("mimeType") or "").lower()
         body = part.get("body") or {}
-        if mime in {"text/plain", "text/html"} and body.get("data"):
+        # A part without a MIME type is still text in most alert messages.
+        if body.get("data") and (not mime or mime in {"text/plain", "text/html"}):
             chunks.append(_decode(body["data"]))
         for child in part.get("parts") or []:
             walk(child)
@@ -94,11 +95,16 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
     from ..store import candidate_preferences, ensure_company, store_job
     from .. import email_routes
 
+    from .alert_parse import listing_to_discovered, parse_listings
+
     connector = ManualImportConnector()
     imported: list[dict[str, Any]] = []
+    parsed: list[dict[str, Any]] = []
     manual: list[dict[str, Any]] = []
+    deferred: list[dict[str, Any]] = []
     checked = 0
     new_messages = 0
+    locations = (candidate_preferences(db).get("locations") or [])
     try:
         for message_id in ids:
             data = client.get_message(message_id)
@@ -109,6 +115,9 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
             snippet = (data.get("snippet") or "")[:SNIPPET_LIMIT]
             text = message_text(data)
             links = extract_links(text or snippet)
+            portal_listings = parse_listings(text or snippet, known_locations=locations)
+            structured_urls = {item["url"] for item in portal_listings
+                               if item["confidence"] in {"high", "medium"}}
             checked += 1
 
             if not db.one("SELECT 1 FROM gmail_message WHERE message_id = ?", (message_id,)):
@@ -128,8 +137,8 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
                 kind = classify_link(url, getattr(settings, "sources", {}) or {})
                 if kind in {"greenhouse", "lever", "ashby"}:
                     if dry_run or len(imported) >= max_imports:
-                        manual.append({"url": url, "kind": kind, "reason": "dry run" if dry_run
-                                       else "import cap reached"})
+                        deferred.append({"url": url, "kind": kind, "reason": "dry run" if dry_run
+                                         else "import cap reached"})
                         continue
                     try:
                         raw_jobs = connector.import_url(url)
@@ -156,8 +165,39 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
                                          "url": url,
                                          "application_email": (route or {}).get("email")})
                 elif kind == "restricted":
+                    if url in structured_urls:
+                        # The alert body itself describes this posting; it is
+                        # imported below with the portal tagged as the source.
+                        continue
                     manual.append({"url": url, "kind": "restricted",
                                    "reason": "portal requires manual import; not fetched"})
+
+            for listing in portal_listings:
+                if listing["confidence"] not in {"high", "medium"}:
+                    manual.append({
+                        "url": listing["url"], "kind": listing["portal"],
+                        "reason": listing.get("reason") or "title or company not identifiable",
+                    })
+                    continue
+                if dry_run or len(imported) + len(parsed) >= max_imports:
+                    deferred.append({
+                        "url": listing["url"], "kind": listing["portal"],
+                        "reason": "dry run" if dry_run else "import cap reached",
+                    })
+                    continue
+                discovered = listing_to_discovered(listing, subject=subject, sender=sender)
+                if discovered is None:
+                    continue
+                normalized = normalize_job(discovered, preferences=candidate_preferences(db))
+                normalized.company_id = ensure_company(db, normalized.company_name)
+                outcome = store_job(db, normalized)
+                save_requirements(db, outcome["job_id"],
+                                  extract_requirements(normalized.description, normalized.title))
+                parsed.append({
+                    "job_id": outcome["job_id"], "action": outcome["action"],
+                    "portal": listing["portal"], "url": listing["url"],
+                    "confidence": listing["confidence"],
+                })
     finally:
         connector.close()
 
@@ -166,14 +206,17 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
         update_metadata(db, last_alert_sync_at=synced_at)
         db.audit("gmail.alerts_synced", "gmail", account,
                  {"messages": checked, "new_messages": new_messages,
-                  "imported": len(imported), "manual": len(manual)})
+                  "imported": len(imported), "parsed": len(parsed),
+                  "manual": len(manual), "deferred": len(deferred)})
     return {
         "account": account,
         "query": query,
         "messages": checked,
         "new_messages": new_messages,
         "imported": imported,
+        "parsed_jobs": parsed,
         "manual_actions": manual,
+        "deferred_imports": deferred,
         "dry_run": dry_run,
         "synced_at": synced_at,
     }

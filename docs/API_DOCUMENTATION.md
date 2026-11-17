@@ -267,6 +267,7 @@ All require a session cookie.
 | GET | `/api/jobs?q=&status=&limit=` | Jobs (limit capped at 200) |
 | GET | `/api/applications?status=` | Applications |
 | GET | `/api/matches` | Up to 50 best matches |
+| GET | `/api/connections` | Per-platform connection matrix (implemented/configured/connected/authorized/live-tested) |
 | GET | `/health` | `{"ok": true, ...}` (public) |
 
 ## Exit codes

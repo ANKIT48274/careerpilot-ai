@@ -100,15 +100,15 @@ class TestDryRun:
         assert result["messages"] == 1
         assert connected.count("gmail_message") == 0
         assert connected.count("job") == 0
-        deferred = [item for item in result["manual_actions"] if item["kind"] != "restricted"]
-        assert deferred
-        assert all(item["reason"] == "dry run" for item in deferred)
+        assert result["deferred_imports"]
+        assert all(item["reason"] == "dry run" for item in result["deferred_imports"])
 
     def test_dry_run_still_reports_the_links(self, connected, settings):
         client = FakeAlertClient([_message("m1")])
         result = alerts.sync_alerts(connected, settings, client=client, dry_run=True)
-        kinds = {item["kind"] for item in result["manual_actions"]}
-        assert {"greenhouse", "lever", "restricted"} <= kinds
+        kinds = {item["kind"] for item in result["deferred_imports"]}
+        assert {"greenhouse", "lever"} <= kinds
+        assert any(item["kind"] == "restricted" for item in result["manual_actions"])
 
 
 class TestIngestion:
@@ -159,7 +159,7 @@ class TestIngestion:
                             lambda self, url: [_discovered(url)], raising=True)
         client = FakeAlertClient([_message("m1")])
         result = alerts.sync_alerts(connected, settings, client=client, max_imports=1)
-        capped = [item for item in result["manual_actions"]
+        capped = [item for item in result["deferred_imports"]
                   if item["reason"] == "import cap reached"]
         assert capped
         assert len(result["imported"]) == 1

@@ -168,8 +168,17 @@ job packets, drafts, reports, backups, logs, and the manual profile fallback.
 - [DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md)
 - [CONNECTORS.md](docs/CONNECTORS.md)
 - [SOURCES.md](docs/SOURCES.md)
+- [PLATFORM_CONNECTION_MATRIX.md](docs/PLATFORM_CONNECTION_MATRIX.md)
 - [APPLICATIONS.md](docs/APPLICATIONS.md)
+- [FINAL_INTEGRATION_AUDIT.md](docs/FINAL_INTEGRATION_AUDIT.md)
+- [REQUIRED_USER_ACTIONS.md](docs/REQUIRED_USER_ACTIONS.md)
+- [FINAL_TEST_REPORT.md](docs/FINAL_TEST_REPORT.md)
 - [RESUME_HARNESS_INTEGRATION.md](docs/RESUME_HARNESS_INTEGRATION.md)
+- [GMAIL_SETUP_AND_VERIFICATION.md](docs/GMAIL_SETUP_AND_VERIFICATION.md)
+- [LINKEDIN_INTEGRATION.md](docs/LINKEDIN_INTEGRATION.md)
+- [NAUKRI_INTEGRATION.md](docs/NAUKRI_INTEGRATION.md)
+- [INDEED_INTEGRATION.md](docs/INDEED_INTEGRATION.md)
+- [WHATSAPP_INTEGRATION.md](docs/WHATSAPP_INTEGRATION.md)
 - [SECURITY.md](docs/SECURITY.md)
 - [TESTING.md](docs/TESTING.md)
 - [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
@@ -180,18 +189,22 @@ job packets, drafts, reports, backups, logs, and the manual profile fallback.
 
 ## Status
 
-Version 1.3.0. The discovery, matching, tracking, outreach-draft, reporting,
-backup, dashboard, application-preparation, published-email extraction,
-email-application and Resume Harness handoff paths are implemented and covered by
-**402 offline tests**. Gmail OAuth, approval-gated sending, reply detection and
-job-alert ingestion are implemented; the live connection needs the candidate's
-Desktop-app OAuth client and consent. WhatsApp notifications are implemented but
-disabled. The scheduler and rule-based sending are disabled until a successful
-dry run and explicit activation. No ATS submission, portal automation or
+Version 2.0.0, database schema v5. Discovery, matching, tracking, outreach
+drafts, reporting, backup, the dashboard, application preparation,
+published-email extraction, email applications, job-alert parsing, the
+connection matrix and the Resume Harness headless handoff are implemented and
+covered by **457 offline tests**.
+
+Gmail OAuth, approval-gated sending, reply detection and job-alert ingestion are
+implemented; the live connection still needs your Desktop-app OAuth client and
+consent. WhatsApp notifications are implemented but disabled until a Meta app
+and approved templates exist. The scheduler and rule-based sending are disabled
+until you explicitly enable them. No ATS submission, portal automation or
 LinkedIn/Naukri messaging exists by design.
 
-See [SOURCES.md](docs/SOURCES.md) for the per-source capability matrix and
-[APPLICATIONS.md](docs/APPLICATIONS.md) for the application workflow.
+Run `careerpilot connections` for the honest per-platform state and see
+[REQUIRED_USER_ACTIONS.md](docs/REQUIRED_USER_ACTIONS.md) for the one-time
+external setup list.
 
 ## Licence and use
 
