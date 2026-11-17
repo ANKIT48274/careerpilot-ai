@@ -141,12 +141,13 @@ job packets, drafts, reports, backups, logs, and the manual profile fallback.
 - [TESTING.md](docs/TESTING.md)
 - [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 - [GMAIL_OAUTH_PLAN.md](docs/GMAIL_OAUTH_PLAN.md)
+- [WHATSAPP_NOTIFICATIONS.md](docs/WHATSAPP_NOTIFICATIONS.md)
 - [CHANGELOG.md](docs/CHANGELOG.md)
 - [AGENTS.md](docs/AGENTS.md)
 
 ## Status
 
-Version 1.1.0. The discovery, matching, tracking, outreach-draft, reporting,
+Version 1.2.0. The discovery, matching, tracking, outreach-draft, reporting,
 backup, dashboard, application-preparation and Resume Harness handoff paths are
 implemented and covered by 237 offline tests. Automation is disabled by default
 and requires an explicit dry run plus the `ENABLE SCHEDULER` confirmation. Email

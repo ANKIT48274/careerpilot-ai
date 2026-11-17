@@ -374,7 +374,27 @@ CREATE TABLE IF NOT EXISTS application_prep (
 CREATE INDEX IF NOT EXISTS idx_prep_application ON application_prep(application_id);
 """
 
-MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3}
+SCHEMA_V4 = """
+CREATE TABLE IF NOT EXISTS gmail_message (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id TEXT NOT NULL UNIQUE,
+    thread_id TEXT,
+    draft_id TEXT REFERENCES outreach_draft(id) ON DELETE SET NULL,
+    application_id TEXT REFERENCES application(id) ON DELETE CASCADE,
+    direction TEXT NOT NULL,
+    account TEXT,
+    from_addr TEXT,
+    to_addr TEXT,
+    subject TEXT,
+    received_at TEXT,
+    snippet TEXT,
+    recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gmail_thread ON gmail_message(thread_id);
+CREATE INDEX IF NOT EXISTS idx_gmail_draft ON gmail_message(draft_id);
+"""
+
+MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4}
 LATEST_VERSION = max(MIGRATIONS)
 
 
@@ -494,7 +514,7 @@ class Database:
         allowed = {
             "job", "company", "application", "recruiter_contact", "outreach_draft", "interview",
             "job_match", "notification", "scan_history", "daily_report", "resume_handoff",
-            "job_source",
+            "job_source", "application_prep", "gmail_message",
         }
         if table not in allowed:
             raise ValueError(f"count not allowed for table {table}")

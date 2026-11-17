@@ -18,6 +18,8 @@ from ..companies import company_profile, research_company
 from ..config import PROJECT_ROOT, get_settings
 from ..connectors import detect_restricted_platform
 from ..db import Database, ensure_data_dirs, now_iso
+from ..gmail import auth as gmail_auth
+from ..gmail.replies import sync_replies as sync_gmail_replies
 from ..interviews import generate_preparation, save_answer
 from ..matching import analyze_job, best_matches, stored_match
 from ..notify import mark_read, unread
@@ -872,7 +874,20 @@ def automation_page(request: Request):
     status = scheduler_status(db, settings)
     scans = [dict(r) for r in db.query("SELECT * FROM scan_history ORDER BY started_at DESC LIMIT 25")]
     return _render(request, "automation.html", session, status=status, scans=scans,
+                   gmail=gmail_auth.status(settings, db),
                    scheduler_pref=get_preference(db, "scheduler"))
+
+
+@app.post("/gmail/sync")
+async def gmail_sync(request: Request):
+    session = _require(request)
+    await _form(request, session)
+    db = _db()
+    try:
+        sync_gmail_replies(db, settings, max_threads=25)
+    except gmail_auth.GmailError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return RedirectResponse("/automation", status_code=303)
 
 
 @app.post("/automation/run")

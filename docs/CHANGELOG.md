@@ -2,6 +2,33 @@
 
 All notable changes to CareerPilot AI.
 
+## 1.2.0 — 2026-11-17
+
+### Added
+
+- **Gmail integration** (`careerpilot gmail status|connect|sync|revoke`,
+  `/automation` status card, `POST /gmail/sync`): installed-app OAuth 2.0 with a
+  dynamic loopback redirect and PKCE, scopes `gmail.send` and `gmail.readonly`.
+  Tokens are stored outside the source tree with mode `0600`, refreshed on
+  expiry, and revocable. No secret is ever printed or created automatically.
+- **Approval-gated Gmail sending** (`careerpilot outreach send`, provider
+  `gmail_api`) and a provider dispatcher (`careerpilot outreach providers`).
+  Gmail is an additional provider; the SMTP implementation is unchanged and
+  still selectable. Sending requires `--confirm SEND`, an approved draft, the
+  `CAREERPILOT_GMAIL_SEND_ENABLED` flag, a recipient and no unresolved
+  placeholders.
+- **Reply detection** (`careerpilot gmail sync`): only threads CareerPilot sent
+  into are inspected; replies link the draft, set it to `replied` and are logged
+  to `communication_log`. Message metadata and a short snippet are stored; bodies
+  are not fetched.
+
+### Database
+
+- Schema **v4**: additive `gmail_message` table (message/thread ids, direction,
+  header metadata, snippet) with indexes on `thread_id` and `draft_id`. No
+  destructive change; existing rows and statuses are untouched.
+- `backup` now covers `application_prep` and `gmail_message`.
+
 ## 1.1.0 — 2026-11-17
 
 Completes the four gaps found in the specification audit. No Resume Harness

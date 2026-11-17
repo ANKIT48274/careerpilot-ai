@@ -19,7 +19,7 @@ TABLES = [
     "company", "company_research", "job", "job_requirement", "job_match", "recruiter_contact",
     "application", "application_event", "resume_handoff", "outreach_draft", "communication_log",
     "interview", "interview_answer", "skill_gap", "notification", "daily_report", "scan_history",
-    "audit_event", "preference", "job_source",
+    "audit_event", "preference", "job_source", "application_prep", "gmail_message",
 ]
 
 

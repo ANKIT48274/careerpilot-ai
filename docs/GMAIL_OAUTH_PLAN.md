@@ -1,7 +1,24 @@
 # Gmail OAuth implementation plan
 
-Status: **proposal only — nothing in this document is implemented yet.**
-No OAuth code, credentials, tokens or dependencies exist in the repository today.
+Status: **implemented on 2026-11-17** (see the "Implementation notes" section at
+the end). The plan below is kept as the record of what was agreed before the
+code was written; it was originally a proposal.
+
+## 0. Implementation notes
+
+- Modules: `careerpilot/gmail/{auth,client,send,replies}.py`,
+  `careerpilot/delivery.py`.
+- The flow mirrors `InstalledAppFlow.run_local_server` (loopback + PKCE) using the
+  standard library, because `google-auth-oauthlib` is not installed and system
+  pip is blocked by PEP 668. `google-auth` and `google-api-python-client` were
+  already present.
+- CLI: `careerpilot gmail status|connect|sync|revoke`, plus
+  `careerpilot outreach send|providers`.
+- Schema v4 adds `gmail_message` (metadata only).
+- Tests: `tests/test_gmail.py` (30 tests, all offline fakes). No live Google
+  call has been made and no token exists yet.
+- Not enabled: sending requires `CAREERPILOT_GMAIL_SEND_ENABLED=true` and an
+  approved draft; SMTP is unchanged and still selectable.
 
 ## 1. Audit result that this plan is based on
 

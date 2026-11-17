@@ -134,6 +134,42 @@ Seed company registry. Each entry has `name`, `domain`, `website`,
 | `RESUME_HARNESS_PYTHON` | no | Interpreter (default `python3`) |
 | `RESUME_HARNESS_PERSON` | no | Person slug; empty auto-detects |
 | `CAREERPILOT_SMTP_*` | no | Sending is blocked unless all are set and approved |
+| `CAREERPILOT_EMAIL_PROVIDER` | no | `none`, `smtp` or `gmail_api`; absent means SMTP when configured, else `none` |
+| `CAREERPILOT_GMAIL_CLIENT_FILE` | no | Path to the downloaded Desktop-app OAuth client JSON |
+| `CAREERPILOT_GMAIL_TOKEN_PATH` | no | Token file (default `$CAREERPILOT_DATA_DIR/secrets/gmail_token.json`, mode `0600`) |
+| `CAREERPILOT_GMAIL_ACCOUNT` | no | Expected signed-in address; a mismatch stores nothing |
+| `CAREERPILOT_GMAIL_SEND_ENABLED` | no | `true` allows `gmail_api` sending of approved drafts (default off) |
+
+## Gmail (optional, off by default)
+
+CareerPilot talks to the Gmail API through an installed-app OAuth flow: a
+Desktop-app client, a one-shot loopback redirect on `127.0.0.1` and PKCE. It
+requests exactly `gmail.send` and `gmail.readonly`.
+
+Setup, performed by you, never automatically:
+
+1. In Google Cloud project `careerpilot-ai-515016`, enable the Gmail API.
+2. Create an OAuth client of type **Desktop app** and download the JSON.
+3. Export `CAREERPILOT_GMAIL_CLIENT_FILE=/path/to/client_secret.json`.
+4. Run `careerpilot gmail connect`. The URL is printed; consent happens in your
+   browser and the redirect returns to the local listener.
+5. Optionally set `CAREERPILOT_GMAIL_ACCOUNT` so a wrong-account sign-in fails
+   closed.
+
+The token is written atomically with mode `0600` inside
+`$CAREERPILOT_DATA_DIR/secrets/` — outside the source tree and never committed.
+`careerpilot gmail status` shows connection state without printing secrets.
+`careerpilot gmail revoke` revokes the grant at Google and deletes the token.
+
+Sending stays approval-based: a draft must be `approved`, `--confirm SEND` is
+required, `CAREERPILOT_GMAIL_SEND_ENABLED=true` must be set, the draft needs a
+recipient and no unresolved `{{PLACEHOLDER}}` tokens. SMTP remains available and
+unchanged; choosing Gmail never removes the SMTP path.
+
+Reply sync inspects only threads CareerPilot itself sent into. Message metadata
+(ids, from/to/subject/date) and a short snippet are stored in `gmail_message`;
+bodies are not downloaded.
+
 
 The bootstrap script writes `.env` with mode `0600`. Reading the generated
 password:

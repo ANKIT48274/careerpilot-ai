@@ -16,7 +16,7 @@ submits an application, or touches the real `~/careerpilot-data` directory or
 the Resume Harness. Connector tests use `httpx.MockTransport`; SSRF tests stub
 DNS resolution.
 
-Latest run: **237 passed**.
+Latest run: **270 passed**.
 
 ## Coverage by area
 
@@ -40,6 +40,7 @@ Latest run: **237 passed**.
 | `tests/test_application_prep.py` | Checklist, document gaps, question outlines, no submission, `REVIEWED` gate |
 | `tests/test_job_filters.py` | Employment type, posted-since, any/all skill matching, CLI flags |
 | `tests/test_web_features.py` | Preferences page, feeds page and actions, preparation routes, filter UI |
+| `tests/test_gmail.py` | OAuth client validation, token perms, connect/account mismatch, revoke, send gates, duplicate-send refusal, reply sync idempotency, provider dispatch, CLI and dashboard state |
 | `integrations/resume_harness/tests/test_projection.py` | Projection, contact stripping, month maths, read-only command guard |
 
 ## Test fixtures

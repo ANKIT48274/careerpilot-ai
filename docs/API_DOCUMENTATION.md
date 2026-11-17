@@ -103,6 +103,30 @@ error; terminal statuses are always allowed.
 Kinds: `application_email`, `hr_intro`, `referral_request`, `follow_up`,
 `interview_confirmation`, `availability`, `thank_you`, `linkedin_note`.
 
+Sending is approval-based and provider-selectable:
+
+| Command | Purpose |
+| --- | --- |
+| `careerpilot outreach providers [--json]` | Show the selected provider and SMTP availability |
+| `careerpilot outreach send DRAFT_ID --confirm SEND [--provider none\|smtp\|gmail_api]` | Send one approved draft |
+
+`--provider` defaults to `CAREERPILOT_EMAIL_PROVIDER`, else `smtp` when SMTP is
+fully configured, else `none` (which refuses and leaves the draft exportable).
+
+### Gmail (OAuth 2.0)
+
+| Command | Purpose |
+| --- | --- |
+| `careerpilot gmail status [--json]` | Configured/connected state, account, scopes, send flag |
+| `careerpilot gmail connect [--no-browser] [--timeout N]` | Loopback + PKCE consent, then store the token (0600) |
+| `careerpilot gmail sync [--limit N]` | Check threads CareerPilot sent into for replies |
+| `careerpilot gmail revoke` | Revoke at Google and delete the local token |
+
+No secret, token or authorization code is printed. `gmail connect` requires
+`CAREERPILOT_GMAIL_CLIENT_FILE` (Desktop-app client JSON) and refuses a Web
+client. Sending additionally requires `CAREERPILOT_GMAIL_SEND_ENABLED=true`, an
+approved draft with a recipient, and no unresolved `{{PLACEHOLDER}}` tokens.
+
 ### Preferences
 
 | Command | Purpose |
@@ -166,7 +190,7 @@ the `_csrf` form field. Bind to `127.0.0.1` only.
 | GET | `/interviews` | Interview preparation |
 | GET | `/skills` | Skill gaps |
 | GET | `/reports`, `/reports/{date}` | Reports |
-| GET | `/automation` | Scheduler controls |
+| GET | `/automation` | Scheduler controls and Gmail connection status |
 | GET | `/data` | Backup/export |
 
 ### Actions (POST, CSRF required)
@@ -185,6 +209,7 @@ the `_csrf` form field. Bind to `127.0.0.1` only.
 | `/settings` | Save validated search preferences |
 | `/handoffs/{app_id}/create`, `/handoffs/{id}/attach` | Resume handoff |
 | `/outreach/draft`, `/outreach/{id}/edit`, `/approve`, `/export`, `/sent`, `/reply` | Draft workflow |
+| `/gmail/sync` | Check tracked Gmail threads for replies (409 when not connected) |
 | `/interviews/{app_id}/prep`, `/interviews/{id}/evaluate` | Interview workflow |
 | `/skills/snapshot` | Save a gap snapshot |
 | `/reports/generate`, `/reports/monthly` | Generate reports |

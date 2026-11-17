@@ -78,6 +78,13 @@ from .outreach import (
     smtp_configured,
     update_draft,
 )
+from .delivery import PROVIDERS as EMAIL_PROVIDERS
+from .delivery import resolve_provider as resolve_email_provider
+from .delivery import send_approved as send_approved_email
+from .gmail import SEND_FLAG as GMAIL_SEND_FLAG
+from .gmail import auth as gmail_auth
+from .gmail.auth import GmailError
+from .gmail.replies import sync_replies as sync_gmail_replies
 from .interviews import generate_preparation, save_answer
 
 
@@ -181,9 +188,22 @@ def cmd_doctor(args) -> int:
         level="warning")
     add("email_sending", not smtp_configured(), "draft-only (SMTP not configured)" if not smtp_configured() else "SMTP configured",
         level="info")
+    gmail_state = gmail_auth.status(settings, db)
+    if gmail_state["connected"]:
+        detail = f"connected as {gmail_state['account'] or 'unknown'}"
+    elif gmail_state["configured"]:
+        detail = "client file set, not connected (run: careerpilot gmail connect)"
+    else:
+        detail = "not configured (optional)"
+    add("gmail", gmail_state["connected"], detail, level="info")
+    provider = resolve_email_provider()
+    add("email_provider", provider == "none",
+        "none (drafts export as .eml only)" if provider == "none" else f"{provider} selected; sending needs approval",
+        level="info")
 
     for item in checks:
-        marker = "OK  " if item["ok"] else ("WARN" if item["level"] == "warning" else "FAIL")
+        marker = "OK  " if item["ok"] else ("WARN" if item["level"] == "warning"
+                                           else ("INFO" if item["level"] == "info" else "FAIL"))
         print(f"[{marker}] {item['check']}: {item['detail']}")
     failures = [c for c in checks if not c["ok"] and c["level"] == "error"]
     if args.json:
@@ -694,7 +714,61 @@ def cmd_outreach(args) -> int:
         draft = record_reply(db, args.draft_id, args.summary)
         emit(draft, args.json, human="Reply recorded.")
         return EXIT_OK
+    if args.action == "providers":
+        provider = resolve_email_provider()
+        emit({"selected": provider, "providers": list(EMAIL_PROVIDERS), "smtp_configured": smtp_configured()},
+             args.json,
+             human=f"Selected provider: {provider}\nAvailable: {', '.join(EMAIL_PROVIDERS)}"
+                   f"\nSMTP configured: {'yes' if smtp_configured() else 'no'}")
+        return EXIT_OK
+    if args.action == "send":
+        result = send_approved_email(db, settings, args.draft_id, confirm=args.confirm,
+                                     provider=args.provider)
+        provider = result["provider"]
+        payload = result["result"]
+        emit({"provider": provider, "result": payload}, args.json,
+             human=f"Sent through {provider}.")
+        return EXIT_OK
     raise CLIError(f"unknown outreach action: {args.action}")
+
+
+def cmd_gmail(args) -> int:
+    settings, db = _db()
+    if args.action == "status":
+        state = gmail_auth.status(settings, db)
+        human = "\n".join([
+            f"Configured: {'yes' if state['configured'] else 'no'}"
+            + (f" ({state['client_file']})" if state["client_file"] else ""),
+            f"Connected: {'yes' if state['connected'] else 'no'}",
+            f"Account: {state['account'] or '—'}",
+            f"Granted scopes: {len(state['granted_scopes'])}/{len(state['scopes'])}",
+            f"Missing scopes: {', '.join(state['missing_scopes']) or 'none'}",
+            f"Sending enabled: {'yes' if state['send_enabled'] else 'no'}",
+            f"Last reply sync: {state['last_sync_at'] or 'never'}",
+            "",
+            "Read mail needs gmail.readonly; sending needs gmail.send plus "
+            f"{GMAIL_SEND_FLAG}=true.",
+        ])
+        emit(state, args.json, human=human)
+        return EXIT_OK
+    if args.action == "connect":
+        state = gmail_auth.connect(settings, db, open_browser=not args.no_browser,
+                                   timeout=args.timeout)
+        emit(state, args.json,
+             human=f"Connected as {state['account'] or 'unknown'}.\nToken stored at {state['token_file']}")
+        return EXIT_OK
+    if args.action == "revoke":
+        result = gmail_auth.revoke(settings, db)
+        emit(result, args.json,
+             human=f"Local token removed: {'yes' if result['token_removed'] else 'no'}. "
+                   f"Revoked at Google: {'yes' if result['revoked'] else 'no'}.")
+        return EXIT_OK
+    if args.action == "sync":
+        result = sync_gmail_replies(db, settings, max_threads=args.limit)
+        emit(result, args.json,
+             human=f"Checked {result['threads']} threads, {result['new_messages']} new messages.")
+        return EXIT_OK
+    raise CLIError(f"unknown gmail action: {args.action}")
 
 
 def cmd_interviews(args) -> int:
@@ -1015,6 +1089,24 @@ def build_parser() -> argparse.ArgumentParser:
     q = sp.add_parser("export"); q.add_argument("draft_id"); q.set_defaults(fn=cmd_outreach)
     q = sp.add_parser("sent"); q.add_argument("draft_id"); q.add_argument("--confirm", required=True); q.add_argument("--note"); q.set_defaults(fn=cmd_outreach)
     q = sp.add_parser("reply"); q.add_argument("draft_id"); q.add_argument("summary"); q.set_defaults(fn=cmd_outreach)
+    q = sp.add_parser("providers"); _add_json_flag(q); q.set_defaults(fn=cmd_outreach)
+    q = sp.add_parser("send", help="Send an approved draft through the selected provider")
+    q.add_argument("draft_id")
+    q.add_argument("--confirm", required=True)
+    q.add_argument("--provider", choices=list(EMAIL_PROVIDERS), default=None)
+    _add_json_flag(q)
+    q.set_defaults(fn=cmd_outreach)
+
+    p = sub.add_parser("gmail", help="Gmail OAuth connection, sending and reply sync")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("status"); _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
+    q = sp.add_parser("connect", help="Run the loopback OAuth consent flow")
+    q.add_argument("--no-browser", action="store_true")
+    q.add_argument("--timeout", type=float, default=180.0)
+    _add_json_flag(q)
+    q.set_defaults(fn=cmd_gmail)
+    q = sp.add_parser("revoke"); _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
+    q = sp.add_parser("sync"); q.add_argument("--limit", type=int, default=25); _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
 
     p = sub.add_parser("interviews", help="Interview preparation")
     sp = p.add_subparsers(dest="action", required=True)
@@ -1081,6 +1173,13 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    except GmailError as exc:
+        code = EXIT_BLOCKED if isinstance(exc, gmail_auth.GmailNotConfigured) else EXIT_ERROR
+        if as_json:
+            emit({"error": str(exc), "code": code}, True)
+        else:
+            print(f"ERROR: {exc}", file=sys.stderr)
+        return code
     except KeyboardInterrupt:
         print("Interrupted.", file=sys.stderr)
         return 130

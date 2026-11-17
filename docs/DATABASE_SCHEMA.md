@@ -4,7 +4,7 @@ SQLite database at `$CAREERPILOT_DATA_DIR/careerpilot.db`. All access goes
 through parameterised `sqlite3` calls. Foreign keys are enabled and every
 connection uses a busy timeout.
 
-Schema version: **3**. Migrations are recorded in `schema_migrations` and applied
+Schema version: **4**. Migrations are recorded in `schema_migrations` and applied
 idempotently by `Database.initialize()`.
 
 ## Entity relationships
@@ -21,6 +21,7 @@ application 1─1 application_prep
 application 1─* resume_handoff
 application 1─* outreach_draft
 application 1─* communication_log
+application 1─* gmail_message
 application 1─* interview
 interview   1─* interview_answer
 ```
@@ -144,6 +145,23 @@ Statuses: `draft`, `approved`, `exported`, `sent`, `replied`.
 `application_id`, `draft_id`, `at`, `direction` (`outbound` / `inbound`),
 `channel`, `summary`.
 
+### `gmail_message`
+
+Metadata for Gmail sends and detected replies. No message bodies or addresses
+beyond the headers needed to link a reply are stored.
+
+| Column | Notes |
+| --- | --- |
+| `id` | Autoincrement |
+| `message_id` | Gmail message id, unique |
+| `thread_id` | Gmail thread id, indexed |
+| `draft_id`, `application_id` | Owning draft and application (nullable, cascade) |
+| `direction` | `outbound` or `inbound` |
+| `account` | Connected Gmail account that observed the message |
+| `from_addr`, `to_addr`, `subject`, `received_at` | Header metadata |
+| `snippet` | Short preview from the Gmail API, capped at 500 characters |
+| `recorded_at` | ISO timestamp |
+
 ### `interview`
 
 `id`, `application_id`, `round`, `scheduled_at`, `mode`, `status`, `notes`,
@@ -196,6 +214,7 @@ details.
 | 1 | Base schema (all tables above except the v2/v3 additions) |
 | 2 | `job_match.breakdown_json` for the explainable score breakdown |
 | 3 | `application_prep` for the application preparation assistant (checklist, questions, documents, review status) |
+| 4 | `gmail_message` for Gmail send records and detected replies (message and thread ids, direction, metadata only) |
 
 ## Privacy notes
 

@@ -51,6 +51,32 @@
 </div>
 
 <section class="card" style="margin-top:1rem">
+  <h2>Gmail</h2>
+  <div class="grid cols-4">
+    <div class="card stat"><div class="n">{{ 'On' if gmail.connected else 'Off' }}</div><div class="l">Connected</div></div>
+    <div class="card stat"><div class="n">{{ gmail.account or '—' }}</div><div class="l">Account</div></div>
+    <div class="card stat"><div class="n">{{ gmail.granted_scopes|length }}/{{ gmail.scopes|length }}</div><div class="l">Scopes granted</div></div>
+    <div class="card stat {% if not gmail.send_enabled %}warn{% endif %}"><div class="n">{{ 'On' if gmail.send_enabled else 'Off' }}</div><div class="l">Sending</div></div>
+  </div>
+  <p class="small muted" style="margin-top:.6rem">
+    {% if gmail.connected %}
+      Token stored outside the project. Sending still needs an approved draft and the
+      <code>CAREERPILOT_GMAIL_SEND_ENABLED</code> flag. Last reply sync: {{ gmail.last_sync_at or 'never' }}.
+    {% else %}
+      Not connected. Run <code>careerpilot gmail connect</code> in a terminal to grant
+      <code>gmail.send</code> and <code>gmail.readonly</code>; consent is never started from this page.
+    {% endif %}
+    {% if gmail.missing_scopes %}
+      <br>Missing: {{ gmail.missing_scopes|join(', ') }}.
+    {% endif %}
+  </p>
+  <form method="post" action="/gmail/sync">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn" type="submit" {% if not gmail.connected %}disabled{% endif %}>Check tracked threads for replies</button>
+  </form>
+</section>
+
+<section class="card" style="margin-top:1rem">
   <h2>Scan history</h2>
   {% if scans %}
   <div class="table-wrap"><table>
