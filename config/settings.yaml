@@ -1,0 +1,112 @@
+# CareerPilot AI non-secret configuration.
+# Candidate search preferences live in the database (editable from the dashboard)
+# and are seeded from this file on first run. This file is NOT candidate qualifications.
+app:
+  name: "CareerPilot AI"
+  timezone: "Asia/Kolkata"
+
+search:
+  locations:
+    - {label: "Indore, Madhya Pradesh, India", city: "Indore", region: "Madhya Pradesh", country: "India", priority: 1}
+    - {label: "Remote", city: null, region: null, country: null, remote: true, priority: 2}
+    - {label: "Ahmedabad, Gujarat, India", city: "Ahmedabad", region: "Gujarat", country: "India", priority: 3}
+    - {label: "Anywhere in India", city: null, region: null, country: "India", priority: 4}
+    - {label: "Bangalore, Karnataka, India", city: "Bengaluru", region: "Karnataka", country: "India", priority: 5}
+    - {label: "Pune, Maharashtra, India", city: "Pune", region: "Maharashtra", country: "India", priority: 6}
+    - {label: "Mumbai, Maharashtra, India", city: "Mumbai", region: "Maharashtra", country: "India", priority: 7}
+    - {label: "Hyderabad, Telangana, India", city: "Hyderabad", region: "Telangana", country: "India", priority: 8}
+    - {label: "Delhi NCR, India", city: "Delhi", region: "Delhi NCR", country: "India", priority: 9}
+  roles:
+    - "VAPT Engineer"
+    - "Penetration Tester"
+    - "Network Security Engineer"
+    - "AI Security Engineer"
+    - "AI Red Team Engineer"
+    - "Network Engineer"
+    - "SOC Analyst L1"
+    - "Security Analyst"
+    - "IT Infrastructure Engineer"
+  work_modes: ["onsite", "hybrid", "remote"]
+  experience:
+    primary_labels: ["fresher", "graduate trainee", "entry-level", "junior", "associate", "soc l1"]
+    primary_max_years: 1
+    secondary_min_years: 1
+    secondary_max_years: 3
+    include_secondary: true
+  salary:
+    min: null
+    max: null
+  freshness_days: 60
+  max_jobs_per_source: 500
+  title_filter_enabled: true
+  # Tokens that make a title clearly irrelevant even if it shares a role keyword.
+  title_exclude_tokens: ["director", "vp ", "vice president", "head of", "principal", "staff engineer",
+                         "sales", "marketing", "recruiter", "account executive", "customer success",
+                         "security guard", "physical security", "sales engineer", "solutions engineer",
+                         "manager", "architect", "enablement", "gtm", "partnership", "advocate", "evangelist",
+                         "lead", "staff", "firmware", "rtl", "mechanical", "electrical", "hardware",
+                         "pcba", "eda", "robotics", "dynamometer"]
+
+matching:
+  # Transparent, configurable weights. Sum need not be 100; score is normalised.
+  weights:
+    mandatory_skills: 30
+    preferred_skills: 10
+    professional_experience: 15
+    projects: 10
+    certifications: 10
+    experience_requirement: 10
+    location: 8
+    work_mode: 4
+    freshness: 3
+  # A mandatory requirement above this fraction of coverage is considered met.
+  mandatory_met_ratio: 0.6
+  recommendation_thresholds:
+    strong: 75
+    consider: 55
+    weak: 35
+
+matching_profile:
+  # How CareerPilot obtains the candidate projection.
+  # resume_harness = read-only CLI projection; manual = data/profile_projection.json
+  source: "resume_harness"
+  person_slug: ""          # empty = auto-detect when exactly one person exists
+  max_age_hours: 24
+
+company_research:
+  enabled: true
+  max_pages_per_company: 2
+  request_timeout_seconds: 15
+  user_agent: "CareerPilotAI/1.0 (personal job-search research)"
+
+recruiter:
+  enabled: true
+  # Only public, corporate contact data is collected. Never guessed.
+  allow_third_party_search: false
+  max_contacts_per_job: 5
+
+outreach:
+  mode: "draft_only"        # draft_only is the only supported mode
+  daily_limit: 5            # advisory cap for manual sending
+  require_approval: true
+
+scheduler:
+  enabled: false            # never auto-enabled; requires explicit CLI approval
+  time: "08:30"
+  timezone: "Asia/Kolkata"
+  retry_attempts: 2
+  retry_backoff_seconds: 20
+  max_run_minutes: 30
+
+notifications:
+  dashboard: true
+  desktop: true             # uses notify-send when available
+  email: false              # not configured; sending requires approved SMTP setup
+
+security:
+  block_private_networks: true
+  allowed_extra_hosts: []
+  # Ashby boards (OpenAI) publish ~14 MB of JSON; keep a hard cap but allow it.
+  max_response_bytes: 32000000
+  session_hours: 12
+  csrf_required: true

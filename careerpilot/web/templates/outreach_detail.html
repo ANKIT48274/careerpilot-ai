@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Draft · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ draft.subject }}</h1>
+    <div class="sub">Status <span class="badge">{{ draft.status }}</span> · {{ draft.kind|replace('_',' ') }} ·
+      {{ draft.recipient_email or 'no public recipient' }}</div></div>
+  <a class="btn" href="/applications/{{ draft.application_id }}">Application</a>
+</div>
+
+{% if draft.status == 'draft' %}
+<section class="card">
+  <h2>Edit draft</h2>
+  <form method="post" action="/outreach/{{ draft.id }}/edit">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <label for="email">Recipient email</label><input id="email" name="email" value="{{ draft.recipient_email or '' }}">
+    <label for="name">Recipient name</label><input id="name" name="name" value="{{ draft.recipient_name or '' }}">
+    <label for="subject">Subject</label><input id="subject" name="subject" value="{{ draft.subject }}">
+    <label for="body">Body</label><textarea id="body" name="body" rows="16">{{ draft.body }}</textarea>
+    <button class="btn" type="submit" style="margin-top:.6rem">Save draft</button>
+  </form>
+</section>
+{% endif %}
+
+<section class="card" style="margin-top:1rem">
+  <h2>Preview</h2>
+  <p class="muted small">Placeholders {{ '{{NAME}}' }} and {{ '{{CONTACT}}' }} stay private; you fill them at send time.</p>
+  <pre class="md">{{ draft.body }}</pre>
+  {% if draft.source_refs %}
+  <details><summary>Grounding references</summary>
+    <ul class="list-clean small">
+      <li>Job: {{ draft.source_refs.job_id }}</li>
+      <li>Matched verified skills: {{ draft.source_refs.required_skills_matched|join(', ') or 'none' }}</li>
+      <li>Profile source: {{ draft.source_refs.profile_source or 'cached' }}</li>
+      <li>Contact confidence: {{ draft.source_refs.contact_confidence or 'n/a' }}</li>
+    </ul>
+  </details>
+  {% endif %}
+</section>
+
+<div class="grid cols-2" style="margin-top:1rem">
+  <section class="card">
+    <h2>Approval</h2>
+    {% if draft.status == 'draft' %}
+      <p class="muted small">Approving confirms you reviewed the recipient, subject, message and attachments.</p>
+      <form method="post" action="/outreach/{{ draft.id }}/approve">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <label for="confirm">Type APPROVE to confirm</label><input id="confirm" name="confirm" required>
+        <button class="btn primary" type="submit" style="margin-top:.5rem">Approve draft</button>
+      </form>
+    {% else %}
+      <p>Approved by {{ draft.approved_by }} at {{ draft.approved_at or '—' }}.</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Export and send</h2>
+    <form method="post" action="/outreach/{{ draft.id }}/export">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit" {% if not draft.recipient_email %}disabled{% endif %}>Export .eml file</button>
+    </form>
+    <p class="muted small">SMTP sending is not configured. Export the .eml and send it yourself, then record it below.</p>
+    <form method="post" action="/outreach/{{ draft.id }}/sent" style="margin-top:.6rem">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label for="confirm2">Type SENT after you send it</label><input id="confirm2" name="confirm" required>
+      <label for="note">Note</label><input id="note" name="note">
+      <button class="btn" type="submit">Record manual send</button>
+    </form>
+    {% if draft.status == 'sent' %}
+    <form method="post" action="/outreach/{{ draft.id }}/reply" style="margin-top:.6rem">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label for="summary">Reply received</label><input id="summary" name="summary">
+      <button class="btn" type="submit">Record reply</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

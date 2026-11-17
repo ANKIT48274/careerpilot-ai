@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Reports · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Daily reports</h1><div class="sub">Generated from stored data. No invented dashboard numbers.</div></div>
+  <div class="btn-row">
+    <form method="post" action="/reports/generate"><input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn primary" type="submit">Generate today's digest</button></form>
+    <form method="post" action="/reports/monthly"><input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">Monthly skill report</button></form>
+  </div>
+</div>
+
+<div class="grid cols-2">
+  <section class="card">
+    <h2>Digests</h2>
+    {% if reports %}
+    <ul class="list-clean">
+      {% for r in reports %}<li><a href="/reports/{{ r.report_date }}">{{ r.report_date }}</a>
+        <span class="muted small"> · {{ r.created_at[:16] }}</span></li>{% endfor %}
+    </ul>
+    {% else %}<p class="muted">No reports yet.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Next 30 days</h2>
+    {% if calendar %}
+      <ul class="list-clean">
+      {% for item in calendar %}
+        <li><span class="badge">{{ item.kind }}</span> {{ item.date }} — {{ item.title }}</li>
+      {% endfor %}
+      </ul>
+    {% else %}<p class="muted">No deadlines, follow-ups or interviews in this window.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

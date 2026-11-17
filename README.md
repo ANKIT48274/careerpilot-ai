@@ -1,0 +1,147 @@
+# CareerPilot AI
+
+Local, single-user career platform for autonomous job discovery, explainable
+matching, application tracking, and a controlled handoff to the Resume Harness.
+
+CareerPilot AI is a separate project. It never modifies the Resume Harness and
+never reads the harness's private contact files. The only link between the two
+is a documented, read-only CLI projection plus a manual job-packet handoff.
+
+## What it does
+
+- Discovers public job postings from Greenhouse, Lever, Ashby, official careers
+  pages (HTML / JSON-LD), candidate-supplied RSS/Atom alert feeds, and manual
+  URL import.
+- Filters postings against the candidate's real preferences: nine target roles,
+  India-first locations (Indore, Ahmedabad, Bengaluru, Pune, Mumbai, Hyderabad,
+  Delhi NCR, anywhere in India, remote), early-career experience, and onsite /
+  hybrid / remote modes.
+- Extracts requirements deterministically from a curated skill catalogue. It
+  does not guess skills that are not in the catalogue.
+- Scores each job with a transparent, weighted breakdown. The score is a
+  CareerPilot relevance score, **not** an ATS score.
+- Tracks applications as a CRM with a forward-only lifecycle and explicit
+  submission confirmation.
+- Produces draft-only outreach, interview preparation, skill-gap analysis,
+  daily/monthly reports, notifications, backups, and exports.
+- Hands a complete job packet to the Resume Harness for manual resume
+  generation, then records the returned resume reference.
+
+## Safety guarantees
+
+- Local-only by default: the dashboard binds to `127.0.0.1`, data lives outside
+  the source tree, files are created with private permissions.
+- No application is submitted. No email is sent. Outreach is `draft_only`;
+  sending requires approved SMTP configuration and an explicit `SEND`
+  confirmation, and is not configured by default.
+- No LinkedIn/Naukri/Indeed scraping, no login automation, no CAPTCHA bypass,
+  no mass outreach.
+- Job descriptions are treated as untrusted data. Instruction-like text is
+  flagged and never followed.
+- No invented facts: missing salary, dates, experience, or contact details stay
+  missing or are reported as gaps.
+
+## Requirements
+
+- Linux (developed and tested on Linux)
+- Python 3.10+ (`python3`, no virtualenv required)
+- Optional: `notify-send` for desktop notifications
+- Optional: Resume Harness checked out at `~/resume-harness`
+
+## Quick start
+
+```bash
+cd ~/careerpilot-ai
+
+# Creates .env with generated secrets, initialises the private data directory,
+# and runs the environment check.
+./scripts/bootstrap.sh
+
+# Check everything, then inspect state.
+python3 scripts/careerpilot doctor
+python3 scripts/careerpilot status
+
+# Discover and analyse jobs.
+python3 scripts/careerpilot sources test
+python3 scripts/careerpilot jobs scan --limit 100
+python3 scripts/careerpilot jobs analyze
+
+# Inspect the best matches.
+python3 scripts/careerpilot jobs list --order match --min-score 55
+
+# Start the local dashboard (reads the password from .env).
+./scripts/run-dashboard
+# or: python3 scripts/careerpilot dashboard
+```
+
+Read the generated dashboard password with:
+
+```bash
+sed -n 's/^CAREERPILOT_DASHBOARD_PASSWORD=//p' .env
+```
+
+## Common commands
+
+```bash
+careerpilot status                       # platform summary
+careerpilot jobs scan --dry-run          # fetch without storing
+careerpilot jobs show <job-id>           # requirements, score, gaps
+careerpilot jobs shortlist <job-id>
+careerpilot applications create <job-id>
+careerpilot resume handoff <app-id>      # write a job packet for the harness
+careerpilot resume attach <ho-id> --ref /path/to/resume.pdf
+careerpilot outreach draft <app-id> hr_intro --email recruiter@company.com
+careerpilot applications kanban
+careerpilot reports daily
+careerpilot backup create
+```
+
+Use `--json` before the subcommand for machine-readable output:
+`careerpilot --json status`.
+
+## Project layout
+
+```
+careerpilot-ai/
+├── careerpilot/            # application package (CLI, DB, connectors, web)
+│   ├── connectors/         # Greenhouse, Lever, Ashby, careers, feeds, manual
+│   └── web/                # FastAPI dashboard, templates, static assets
+├── integrations/
+│   └── resume_harness/     # read-only connector + manual handoff
+├── config/                 # non-secret YAML configuration
+├── docs/                   # documentation (this folder)
+├── scripts/                # bootstrap, CLI shim, dashboard starter
+├── tests/                  # pytest suite (offline)
+└── pyproject.toml
+```
+
+Private data is stored at `~/careerpilot-data` by default: SQLite database,
+job packets, drafts, reports, backups, logs, and the manual profile fallback.
+
+## Documentation
+
+- [INSTALLATION.md](docs/INSTALLATION.md)
+- [CONFIGURATION.md](docs/CONFIGURATION.md)
+- [ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md)
+- [DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md)
+- [CONNECTORS.md](docs/CONNECTORS.md)
+- [RESUME_HARNESS_INTEGRATION.md](docs/RESUME_HARNESS_INTEGRATION.md)
+- [SECURITY.md](docs/SECURITY.md)
+- [TESTING.md](docs/TESTING.md)
+- [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
+- [CHANGELOG.md](docs/CHANGELOG.md)
+- [AGENTS.md](docs/AGENTS.md)
+
+## Status
+
+Version 1.0.0. The discovery, matching, tracking, outreach-draft, reporting,
+backup, dashboard, and Resume Harness handoff paths are implemented and covered
+by 152 offline tests. Automation is disabled by default and requires an explicit
+dry run plus the `ENABLE SCHEDULER` confirmation. Email sending and application
+submission are intentionally blocked.
+
+## Licence and use
+
+Personal project. Use it for your own job search and respect every site's terms
+of service. CareerPilot avoids platforms whose terms prohibit automated access.

@@ -1,0 +1,917 @@
+"""CareerPilot command-line interface."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .backup import create_backup, delete_all_data, export_data, restore_backup
+from .companies import company_facts, company_profile, research_company
+from .config import PROJECT_ROOT, get_settings, load_settings
+from .connectors import ManualImportConnector, PublicHTTPClient, detect_restricted_platform
+from .connectors.base import FetchError
+from .db import Database, ensure_data_dirs, now_iso
+from .matching import analyze_job, best_matches, stored_match
+from .normalize import normalize_job
+from .profile import load_evidence
+from .recruiters import discover_for_job, list_contacts
+from .reports import daily_digest, monthly_skill_report, overview
+from .requirements import extract_requirements, load_requirements, save_requirements
+from .scan import analyze_jobs, scan_jobs, test_sources
+from .scheduler import disable as scheduler_disable
+from .scheduler import enable as scheduler_enable
+from .scheduler import run_daily, status as scheduler_status
+from .security import check_password_strength
+from .skills import gap_analysis
+from .store import (
+    candidate_preferences,
+    ensure_company,
+    get_job,
+    get_preference,
+    job_by_url,
+    list_companies,
+    search_jobs,
+    seed_companies,
+    seed_preferences,
+    seed_sources,
+    set_preference,
+    store_job,
+)
+from .tracker import (
+    STATUSES,
+    add_note,
+    create_application,
+    due_follow_ups,
+    events,
+    get_application,
+    kanban,
+    list_applications,
+    rejection_analysis,
+    schedule_follow_up,
+    tracker_stats,
+    transition,
+)
+from .outreach import (
+    approve_draft,
+    draft_outreach,
+    export_eml,
+    get_draft,
+    list_drafts,
+    mark_sent_manually,
+    record_reply,
+    smtp_configured,
+    update_draft,
+)
+from .interviews import generate_preparation, save_answer
+
+
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_BLOCKED = 3
+
+
+class CLIError(RuntimeError):
+    def __init__(self, message: str, code: int = EXIT_ERROR):
+        super().__init__(message)
+        self.code = code
+
+
+def _json_default(value: Any) -> Any:
+    if isinstance(value, (Path,)):
+        return str(value)
+    return str(value)
+
+
+def emit(data: Any, as_json: bool, *, human: str | None = None) -> None:
+    if as_json:
+        print(json.dumps(data, indent=2, ensure_ascii=False, default=_json_default))
+    elif human is not None:
+        print(human)
+    elif isinstance(data, str):
+        print(data)
+    else:
+        print(json.dumps(data, indent=2, ensure_ascii=False, default=_json_default))
+
+
+def _db() -> tuple[Any, Database]:
+    settings = get_settings()
+    ensure_data_dirs(settings.data_dir)
+    db = Database(settings.db_path)
+    db.initialize()
+    seed_sources(db, settings)
+    seed_companies(db, settings)
+    seed_preferences(db, settings)
+    return settings, db
+
+
+# ---------------------------------------------------------------- commands
+def cmd_init(args) -> int:
+    settings, db = _db()
+    print(f"CareerPilot data: {settings.data_dir}")
+    print(f"Database: {db.path} (schema v{db.schema_version()})")
+    print(f"Sources seeded: {len(db.query('SELECT id FROM job_source'))}")
+    print(f"Companies seeded: {db.count('company')}")
+    return EXIT_OK
+
+
+def cmd_doctor(args) -> int:
+    settings = get_settings()
+    checks: list[dict[str, Any]] = []
+
+    def add(name: str, ok: bool, detail: str, level: str = "error") -> None:
+        checks.append({"check": name, "ok": ok, "detail": detail, "level": level})
+
+    add("python", sys.version_info >= (3, 10), sys.version.split()[0])
+    try:
+        ensure_data_dirs(settings.data_dir)
+        probe = settings.data_dir / ".write-test"
+        probe.write_text("ok")
+        probe.unlink()
+        add("data_dir", True, str(settings.data_dir))
+    except OSError as exc:
+        add("data_dir", False, f"{settings.data_dir}: {exc}")
+    add("data_separate", not str(settings.data_dir).startswith(str(PROJECT_ROOT)),
+        "data directory is outside the source tree" if not str(settings.data_dir).startswith(str(PROJECT_ROOT))
+        else "data directory is inside the source tree; move it")
+    db = Database(settings.db_path)
+    try:
+        db.initialize()
+        add("database", True, f"schema v{db.schema_version()}, {settings.db_path}")
+    except Exception as exc:  # noqa: BLE001
+        add("database", False, str(exc))
+    pwd_ok, pwd_msg = check_password_strength(settings.dashboard_password)
+    add("dashboard_password", pwd_ok, pwd_msg)
+    add("session_secret", len(settings.session_secret) >= 16,
+        "set" if len(settings.session_secret) >= 16 else "CAREERPILOT_SESSION_SECRET is missing or too short")
+    add("config_settings", bool(settings.settings), str(PROJECT_ROOT / "config" / "settings.yaml"))
+    add("config_sources", bool(settings.sources.get("sources")), f"{len(settings.sources.get('sources', []))} source(s)")
+    add("config_companies", bool(settings.companies.get("companies")), f"{len(settings.companies.get('companies', []))} company seed(s)")
+
+    try:
+        from integrations.resume_harness import ResumeHarnessConnector
+        report = ResumeHarnessConnector().discover()
+        add("resume_harness", report.available,
+            (f"v{report.version}, person={report.person_slug}" if report.available else (report.error or "unavailable")),
+            level="warning")
+        add("rh_readonly_projection", bool(report.capabilities.get("profile_readonly_json")),
+            "profile show --json available" if report.capabilities.get("profile_readonly_json") else "not available; manual projection needed",
+            level="warning")
+    except Exception as exc:  # noqa: BLE001
+        add("resume_harness", False, str(exc), level="warning")
+
+    evidence, status = load_evidence(db, settings)
+    add("candidate_projection", evidence is not None,
+        f"{status.get('source')} ({evidence.revision})" if evidence else (status.get("error") or "no projection"),
+        level="warning")
+    add("email_sending", not smtp_configured(), "draft-only (SMTP not configured)" if not smtp_configured() else "SMTP configured",
+        level="info")
+
+    for item in checks:
+        marker = "OK  " if item["ok"] else ("WARN" if item["level"] == "warning" else "FAIL")
+        print(f"[{marker}] {item['check']}: {item['detail']}")
+    failures = [c for c in checks if not c["ok"] and c["level"] == "error"]
+    if args.json:
+        emit({"checks": checks, "failures": len(failures)}, True)
+    return EXIT_ERROR if failures else EXIT_OK
+
+
+def cmd_config_check(args) -> int:
+    settings = get_settings()
+    problems: list[str] = []
+    warnings: list[str] = []
+    if not settings.get("search.roles"):
+        problems.append("search.roles is empty")
+    if not settings.get("search.locations"):
+        problems.append("search.locations is empty")
+    weights = settings.get("matching.weights", {})
+    if not weights:
+        problems.append("matching.weights is empty")
+    elif not all(isinstance(v, (int, float)) and v >= 0 for v in weights.values()):
+        problems.append("matching.weights must be non-negative numbers")
+    if str(settings.data_dir).startswith(str(PROJECT_ROOT)):
+        problems.append("data directory must be outside the project source tree")
+    pwd_ok, pwd_msg = check_password_strength(settings.dashboard_password)
+    if not pwd_ok:
+        warnings.append(pwd_msg)
+    if len(settings.session_secret) < 16:
+        warnings.append("CAREERPILOT_SESSION_SECRET is missing or short")
+    for name in ("settings.yaml", "sources.yaml", "companies.yaml"):
+        if not (PROJECT_ROOT / "config" / name).exists():
+            problems.append(f"missing config/{name}")
+    print("Configuration valid." if not problems else "Configuration problems:")
+    for p in problems:
+        print(f"- ERROR: {p}")
+    for w in warnings:
+        print(f"- WARN: {w}")
+    return EXIT_ERROR if problems else EXIT_OK
+
+
+def cmd_sources(args) -> int:
+    settings, db = _db()
+    if args.action == "list":
+        rows = [dict(r) for r in db.query("SELECT * FROM job_source ORDER BY id")]
+        all_companies = list_companies(db)
+        counts: dict[str, int] = {}
+        for company in all_companies:
+            if company.get("ats_kind"):
+                counts[company["ats_kind"]] = counts.get(company["ats_kind"], 0) + 1
+        if args.json:
+            emit({"sources": rows, "companies_by_kind": counts, "restricted": settings.sources.get("restricted_platforms", [])}, True)
+        else:
+            print("Configured sources:")
+            for row in rows:
+                print(f"- {row['id']} ({row['kind']}) enabled={bool(row['enabled'])} health={row['health_status']}"
+                      + (f" error={row['last_error']}" if row["last_error"] else ""))
+            print("Company boards:")
+            for kind, count in sorted(counts.items()):
+                print(f"- {kind}: {count}")
+            print("Restricted platforms (manual/alert ingestion only):")
+            for item in settings.sources.get("restricted_platforms", []):
+                print(f"- {item['name']}: {item['reason']}")
+        return EXIT_OK
+    results = test_sources(db, settings, kind=args.kind)
+    if args.json:
+        emit({"results": results}, True)
+    else:
+        for r in results:
+            print(f"[{'OK  ' if r['ok'] else 'FAIL'}] {r['kind']} {r['company']}: {r['message']}")
+    return EXIT_OK if all(r["ok"] for r in results) else EXIT_BLOCKED
+
+
+def cmd_jobs(args) -> int:
+    settings, db = _db()
+    if args.action == "scan":
+        result = scan_jobs(db, settings, limit_per_source=args.limit, dry_run=args.dry_run)
+        if args.json:
+            emit(result, True)
+        else:
+            print(f"Scan {'(dry run) ' if args.dry_run else ''}complete: {result['new']} new, "
+                  f"{result['duplicates']} duplicate(s), {result['failed']} failed.")
+            for src in result["sources"]:
+                status = src.get("status", "ok")
+                print(f"- {src['source']}: {src.get('seen', 0)} seen, {src.get('new', 0)} new, "
+                      f"{src.get('duplicates', 0)} dup ({status})")
+            for err in result["errors"]:
+                print(f"  ERROR: {err}")
+        return EXIT_OK if not result.get("errors") else EXIT_OK
+    if args.action == "analyze":
+        evidence, status = load_evidence(db, settings, force=args.refresh_profile)
+        if evidence is None:
+            print(f"Cannot analyse: {status.get('error') or 'no candidate projection'}", file=sys.stderr)
+            return EXIT_BLOCKED
+        result = analyze_jobs(db, settings, limit=args.limit, force=args.force)
+        if args.json:
+            emit(result, True)
+        else:
+            print(f"Analysed {result['analyzed']} job(s) with profile {result.get('revision')}.")
+            for err in result.get("errors", []):
+                print(f"  ERROR: {err}")
+        return EXIT_OK
+    if args.action == "list":
+        rows = search_jobs(db, status=args.status, company=args.company, location=args.location,
+                           source=args.source, text=args.text, limit=args.limit, order=args.order,
+                           min_score=args.min_score)
+        if args.json:
+            emit({"jobs": rows}, True)
+        else:
+            for job in rows:
+                score = f"{job['match_score']:.0f}" if job.get("match_score") is not None else "--"
+                print(f"{job['id']}  [{job['status']:<10}]  match {score:>3}  {job['company_name']} — {job['title']}"
+                      f"  ({job.get('location') or 'location unknown'}, {job.get('source_platform')})")
+        return EXIT_OK
+    if args.action == "search":
+        rows = search_jobs(db, text=args.query, limit=args.limit)
+        if args.json:
+            emit({"jobs": rows}, True)
+        else:
+            for job in rows:
+                print(f"{job['id']}  {job['company_name']} — {job['title']}")
+        return EXIT_OK
+    if args.action == "show":
+        job = get_job(db, args.job_id)
+        if not job:
+            raise CLIError(f"job not found: {args.job_id}")
+        req = load_requirements(db, job["id"])
+        match = stored_match(db, job["id"])
+        contacts = list_contacts(db, job_id=job["id"], include_unavailable=True)
+        payload = {"job": job, "requirements": req.to_dict(), "match": match, "contacts": contacts}
+        if args.json:
+            emit(payload, True)
+        else:
+            print(f"{job['title']} — {job['company_name']}")
+            print(f"Location: {job.get('location') or 'not published'} | Mode: {job.get('work_mode') or 'unknown'}")
+            print(f"Experience: {job.get('exp_min')}–{job.get('exp_max')} ({job.get('exp_basis')})")
+            print(f"Status: {job['status']} | Source: {job['source_platform']}")
+            print(f"Official URL: {job.get('official_url') or 'none'}")
+            print(f"Apply URL: {job.get('application_url') or 'none'}")
+            print(f"Mandatory: {', '.join(req.mandatory) or 'none extracted'}")
+            print(f"Preferred: {', '.join(req.preferred) or 'none extracted'}")
+            print(f"Certifications: {', '.join(req.certifications) or 'none'}")
+            if match:
+                print(f"\nMatch {match['score']:.1f} ({match['verdict']}): {match['recommendation']}")
+                for line in match["missing"][:6]:
+                    print(f"  GAP: {line}")
+            else:
+                print("\nMatch: not analysed yet (careerpilot jobs analyze).")
+            print("\nDescription:")
+            print((job.get("description") or "")[:2000])
+        return EXIT_OK
+    if args.action == "shortlist":
+        job = get_job(db, args.job_id)
+        if not job:
+            raise CLIError(f"job not found: {args.job_id}")
+        evidence, status = load_evidence(db, settings)
+        if evidence:
+            analyze_job(db, job["id"], evidence,
+                        weights=settings.get("matching.weights", {}),
+                        preferences=candidate_preferences(db),
+                        thresholds=settings.get("matching.recommendation_thresholds", {}))
+        result = create_application(db, job["id"], notes=args.notes)
+        if args.json:
+            emit(result, True)
+        else:
+            if result["existing"]:
+                print(f"Duplicate prevented: application {result['application']['id']} already exists.")
+            else:
+                print(f"Shortlisted: application {result['application']['id']} for {job['title']} at {job['company_name']}")
+        return EXIT_OK
+    if args.action == "import":
+        connector = ManualImportConnector()
+        try:
+            if args.url:
+                restricted = detect_restricted_platform(args.url)
+                if restricted:
+                    name, guidance = restricted
+                    raise CLIError(f"{name} cannot be automated. {guidance}", EXIT_BLOCKED)
+                raw_jobs = connector.import_url(args.url)
+            elif args.file:
+                raw_jobs = connector.import_file(args.file)
+            else:
+                raise CLIError("Provide --url or --file")
+        except FetchError as exc:
+            raise CLIError(f"import failed: {exc}") from exc
+        finally:
+            connector.close()
+        stored = []
+        for raw in raw_jobs:
+            normalized = normalize_job(raw, preferences=candidate_preferences(db))
+            normalized.company_id = ensure_company(db, normalized.company_name)
+            outcome = store_job(db, normalized)
+            save_requirements(db, outcome["job_id"], extract_requirements(normalized.description, normalized.title))
+            stored.append(outcome)
+        if args.json:
+            emit({"imported": stored}, True)
+        else:
+            for item in stored:
+                print(f"{item['action']}: {item['job_id']}")
+        return EXIT_OK
+    raise CLIError(f"unknown jobs action: {args.action}")
+
+
+def cmd_companies(args) -> int:
+    settings, db = _db()
+    if args.action == "list":
+        rows = list_companies(db)
+        if args.json:
+            emit({"companies": rows}, True)
+        else:
+            for c in rows:
+                jobs = int(db.scalar("SELECT COUNT(*) FROM job WHERE company_id = ?", (c["id"],), 0))
+                print(f"{c['id']}  {c['name']}  [{c.get('ats_kind') or 'none'}]  jobs={jobs}  {c.get('careers_url') or ''}")
+        return EXIT_OK
+    if args.action == "research":
+        if args.all:
+            targets = [c["id"] for c in list_companies(db)]
+        else:
+            if not args.company:
+                raise CLIError("Provide a company id/name or --all")
+            match = db.one("SELECT id FROM company WHERE id = ? OR normalized_name = ? OR name LIKE ?",
+                           (args.company, args.company, f"%{args.company}%"))
+            if not match:
+                raise CLIError(f"company not found: {args.company}")
+            targets = [match["id"]]
+        results = [research_company(db, settings, cid) for cid in targets[: args.limit]]
+        if args.json:
+            emit({"results": results}, True)
+        else:
+            for r in results:
+                print(f"{r['company_id']}: {r['status']}, {r.get('facts_added', 0)} new fact(s), "
+                      f"{r.get('pages_checked', 0)} page(s)")
+                for e in r.get("errors", []):
+                    print(f"  WARN: {e}")
+        return EXIT_OK
+    if args.action == "show":
+        row = db.one("SELECT id FROM company WHERE id = ? OR normalized_name = ? OR name LIKE ?",
+                     (args.company, args.company, f"%{args.company}%"))
+        if not row:
+            raise CLIError(f"company not found: {args.company}")
+        profile = company_profile(db, row["id"])
+        if args.json:
+            emit(profile, True)
+        else:
+            company = profile["company"]
+            print(f"{company['name']} ({company.get('domain') or 'domain unknown'})")
+            print(f"Website: {company.get('website') or 'unknown'}")
+            print(f"Careers: {company.get('careers_url') or 'unknown'}")
+            print(f"Industry: {company.get('industry') or 'unknown'}")
+            for field, facts in profile["facts"].items():
+                print(f"- {field}: {facts[0]['value']} [{facts[0]['confidence']}] ({facts[0]['source_url']})")
+        return EXIT_OK
+    raise CLIError(f"unknown companies action: {args.action}")
+
+
+def cmd_recruiters(args) -> int:
+    settings, db = _db()
+    if args.action == "list":
+        rows = list_contacts(db, job_id=args.job, company_id=args.company, include_unavailable=args.all)
+        if args.json:
+            emit({"contacts": rows}, True)
+        else:
+            for c in rows:
+                print(f"{c['id']}  {c.get('email') or c.get('phone') or 'NOT PUBLICLY AVAILABLE'}  "
+                      f"[{c['verification']}]  {c['source_url']}")
+        return EXIT_OK
+    if args.action == "research":
+        if not args.job:
+            raise CLIError("Provide --job")
+        result = discover_for_job(db, settings, args.job)
+        emit(result, args.json, human=json.dumps(result, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    raise CLIError(f"unknown recruiters action: {args.action}")
+
+
+def cmd_applications(args) -> int:
+    settings, db = _db()
+    if args.action == "list":
+        rows = list_applications(db, status=args.status, text=args.text, limit=args.limit)
+        if args.json:
+            emit({"applications": rows}, True)
+        else:
+            for a in rows:
+                print(f"{a['id']}  [{a['status']:<18}]  {a['company']} — {a['title']}  (match {a.get('match_score') or '--'})")
+        return EXIT_OK
+    if args.action == "show":
+        app = get_application(db, args.application_id)
+        if not app:
+            raise CLIError(f"application not found: {args.application_id}")
+        payload = {"application": app, "events": events(db, args.application_id),
+                   "drafts": list_drafts(db, application_id=args.application_id)}
+        if args.json:
+            emit(payload, True)
+        else:
+            print(f"{app['company']} — {app['title']} [{app['status']}]")
+            print(f"Job URL: {app.get('job_url')}")
+            print(f"Applied: {app.get('applied_on') or 'not applied'} | Follow-up: {app.get('next_follow_up') or 'none'}")
+            print(f"Resume ref: {app.get('resume_ref') or 'none'}")
+            for e in payload["events"]:
+                print(f"  {e['at']}  {e['kind']}: {e.get('note') or ''}")
+        return EXIT_OK
+    if args.action == "create":
+        result = create_application(db, args.job_id, notes=args.notes)
+        emit(result, args.json,
+             human=(f"Duplicate prevented: {result['application']['id']}" if result["existing"]
+                    else f"Created application {result['application']['id']}"))
+        return EXIT_OK
+    if args.action == "status":
+        result = transition(db, args.application_id, args.new_status, note=args.note,
+                            confirmation=args.confirmation)
+        emit(result, args.json, human=f"Status: {result.get('status')}")
+        return EXIT_OK
+    if args.action == "note":
+        add_note(db, args.application_id, args.note)
+        print("Note added.")
+        return EXIT_OK
+    if args.action == "followup":
+        result = schedule_follow_up(db, args.application_id, args.date, note=args.note)
+        emit(result, args.json, human=f"Follow-up scheduled for {result['next_follow_up']}")
+        return EXIT_OK
+    if args.action == "kanban":
+        board = kanban(db)
+        emit({k: [{"id": a["id"], "company": a["company"], "title": a["title"]} for a in v] for k, v in board.items()},
+             args.json, human="\n".join(f"{k}: {len(v)}" for k, v in board.items()))
+        return EXIT_OK
+    if args.action == "stats":
+        data = {"tracker": tracker_stats(db), "rejection": rejection_analysis(db),
+                "follow_ups": due_follow_ups(db, within_days=args.days)}
+        emit(data, args.json, human=json.dumps(data, indent=2, ensure_ascii=False, default=str))
+        return EXIT_OK
+    raise CLIError(f"unknown applications action: {args.action}")
+
+
+def cmd_resume(args) -> int:
+    settings, db = _db()
+    from integrations.resume_harness import attach_reference, create_handoff
+    if args.action == "handoff":
+        result = create_handoff(db, args.application_id, settings.data_dir / "handoffs")
+        emit(result.__dict__, args.json,
+             human=f"Job packet: {result.packet_path}\n\n{result.instructions}")
+        return EXIT_OK
+    if args.action == "attach":
+        result = attach_reference(db, args.handoff_id, args.ref)
+        emit(result, args.json, human=f"{result['status']}: {result['reference']} (verified={result['verified']})")
+        return EXIT_OK if result["verified"] else EXIT_BLOCKED
+    if args.action == "status":
+        from integrations.resume_harness import ResumeHarnessConnector
+        report = ResumeHarnessConnector().discover()
+        emit(report.to_dict(), args.json,
+             human=(f"Resume Harness v{report.version} available at {report.harness_dir}\n"
+                    f"Read-only projection: {report.capabilities.get('profile_readonly_json')}\n"
+                    f"Person: {report.person_slug or 'not set'}\n"
+                    + "\n".join(f"- {n}" for n in report.notes)))
+        return EXIT_OK if report.available else EXIT_BLOCKED
+    if args.action == "packet":
+        from integrations.resume_harness import build_packet, packet_markdown
+        packet = build_packet(db, args.application_id)
+        emit(packet.to_dict(), args.json, human=packet_markdown(packet))
+        return EXIT_OK
+    raise CLIError(f"unknown resume action: {args.action}")
+
+
+def cmd_outreach(args) -> int:
+    settings, db = _db()
+    if args.action == "draft":
+        draft = draft_outreach(db, settings, args.application_id, args.kind,
+                               recipient_email=args.email, recipient_name=args.name,
+                               channel="linkedin" if args.kind == "linkedin_note" else "email")
+        emit(draft, args.json,
+             human=f"Draft {draft['id']} ({draft['status']})\nTo: {draft.get('recipient_email') or 'no public recipient'}\n"
+                   f"Subject: {draft['subject']}\n\n{draft['body']}")
+        return EXIT_OK
+    if args.action == "list":
+        rows = list_drafts(db, application_id=args.application_id, status=args.status)
+        emit({"drafts": rows}, args.json, human="\n".join(f"{d['id']} [{d['status']}] {d['subject']}" for d in rows))
+        return EXIT_OK
+    if args.action == "show":
+        draft = get_draft(db, args.draft_id)
+        emit(draft, args.json, human=f"{draft['subject']}\n\n{draft['body']}")
+        return EXIT_OK
+    if args.action == "edit":
+        draft = update_draft(db, args.draft_id, subject=args.subject, body=args.body,
+                             recipient_email=args.email, recipient_name=args.name)
+        emit(draft, args.json, human="Draft updated.")
+        return EXIT_OK
+    if args.action == "approve":
+        draft = approve_draft(db, args.draft_id, approver=args.approver or settings.dashboard_user,
+                              confirm=args.confirm)
+        emit(draft, args.json, human=f"Draft {draft['id']} approved by {draft['approved_by']}.")
+        return EXIT_OK
+    if args.action == "export":
+        path = export_eml(db, args.draft_id, settings.data_dir / "outreach")
+        emit({"path": path}, args.json, human=f"Exported {path}")
+        return EXIT_OK
+    if args.action == "sent":
+        draft = mark_sent_manually(db, args.draft_id, confirm=args.confirm, note=args.note)
+        emit(draft, args.json, human=f"Marked sent manually: {draft['id']}")
+        return EXIT_OK
+    if args.action == "reply":
+        draft = record_reply(db, args.draft_id, args.summary)
+        emit(draft, args.json, human="Reply recorded.")
+        return EXIT_OK
+    raise CLIError(f"unknown outreach action: {args.action}")
+
+
+def cmd_interviews(args) -> int:
+    settings, db = _db()
+    if args.action == "prep":
+        result = generate_preparation(db, settings, args.application_id)
+        emit(result, args.json,
+             human="\n".join(f"[{q['category']}] {q['question']}\n   {q['suggested_evidence']}"
+                             for q in result["questions"]))
+        return EXIT_OK
+    if args.action == "evaluate":
+        result = save_answer(db, args.interview_id, args.question, args.answer)
+        emit(result, args.json, human=json.dumps(result, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    raise CLIError(f"unknown interviews action: {args.action}")
+
+
+def cmd_skills(args) -> int:
+    settings, db = _db()
+    result = gap_analysis(db, settings, days=args.days)
+    emit(result, args.json, human="\n".join(
+        [f"Missing ({len(result['missing'])}):"] +
+        [f"- {m['skill']}: {m['required']} required, {m['demand']} total" for m in result["missing"][:15]] +
+        ["", "Recommendations:"] +
+        [f"- {r['skill']} ({r['type']}): {r['action']}" for r in result["recommendations"]]
+    ))
+    return EXIT_OK
+
+
+def cmd_reports(args) -> int:
+    settings, db = _db()
+    if args.action == "daily":
+        result = daily_digest(db, settings, report_date=args.date, notify=not args.no_notify)
+        emit({k: v for k, v in result.items() if k != "markdown"}, args.json,
+             human=f"Digest: {result['path']}\n\n{result['markdown']}")
+        return EXIT_OK
+    if args.action == "monthly":
+        result = monthly_skill_report(db, settings)
+        emit({k: v for k, v in result.items() if k != "top_required"}, args.json,
+             human=f"Monthly report: {result['path']}")
+        return EXIT_OK
+    if args.action == "overview":
+        emit(overview(db), args.json, human=json.dumps(overview(db), indent=2))
+        return EXIT_OK
+    raise CLIError(f"unknown reports action: {args.action}")
+
+
+def cmd_profile(args) -> int:
+    settings, db = _db()
+    if args.action == "status":
+        evidence, status = load_evidence(db, settings, force=args.refresh)
+        if evidence is None:
+            emit({"evidence": None, "status": status}, args.json,
+                 human=f"No candidate projection. {status.get('error') or ''}")
+            return EXIT_BLOCKED
+        payload = {
+            "source": evidence.source, "revision": evidence.revision,
+            "skills": len(evidence.skills), "certifications": evidence.certifications,
+            "titles": evidence.titles, "experience_months": evidence.total_experience_months,
+            "internship_months": evidence.internship_months,
+            "projects": [p["title"] for p in evidence.projects],
+            "education": evidence.education, "status": status,
+        }
+        emit(payload, args.json, human=(
+            f"Projection: {evidence.source} ({evidence.revision})\n"
+            f"Skills: {len(evidence.skills)} | Certifications: {', '.join(evidence.certifications) or 'none'}\n"
+            f"Experience: {evidence.total_experience_months} months | Internships: {evidence.internship_months} months\n"
+            f"Projects: {', '.join(p['title'] for p in evidence.projects) or 'none'}"
+        ))
+        return EXIT_OK
+    if args.action == "init-manual":
+        path = settings.data_dir / "profile_projection.json"
+        if path.exists() and not args.force:
+            raise CLIError(f"{path} already exists. Use --force to overwrite.")
+        template = {
+            "source": "manual",
+            "skills": ["Penetration testing"],
+            "skills_by_category": {},
+            "titles": [],
+            "certifications": [],
+            "projects": [],
+            "experience": [],
+            "internships": [],
+            "education": [],
+            "total_experience_months": 0,
+            "internship_months": 0,
+            "has_degree_in_progress": False,
+        }
+        path.write_text(json.dumps(template, indent=2), encoding="utf-8")
+        path.chmod(0o600)
+        print(f"Manual projection template written to {path}. Fill it with verified facts only.")
+        return EXIT_OK
+    raise CLIError(f"unknown profile action: {args.action}")
+
+
+def cmd_backup(args) -> int:
+    settings, db = _db()
+    if args.action == "create":
+        result = create_backup(db, settings, label=args.label or "")
+        emit(result, args.json, human=f"Backup: {result['path']} (verified={result['verified']})")
+        return EXIT_OK
+    if args.action == "restore":
+        result = restore_backup(settings, Path(args.path), confirm=args.confirm)
+        emit(result, args.json, human=f"Restored to {result['path']} (safety backup: {result['safety_backup']})")
+        return EXIT_OK
+    if args.action == "export":
+        result = export_data(db, settings)
+        emit(result, args.json, human=f"Exported {result['tables']} tables to {result['path']}")
+        return EXIT_OK
+    if args.action == "delete":
+        result = delete_all_data(db, settings, confirm=args.confirm)
+        emit(result, args.json, human=f"Deleted. Safety backup: {result['safety_backup']}")
+        return EXIT_OK
+    raise CLIError(f"unknown backup action: {args.action}")
+
+
+def cmd_scheduler(args) -> int:
+    settings, db = _db()
+    if args.action == "status":
+        data = scheduler_status(db, settings)
+        emit(data, args.json, human="\n".join(f"{k}: {v}" for k, v in data.items()))
+        return EXIT_OK
+    if args.action == "run":
+        result = run_daily(db, settings, dry_run=args.dry_run, scan_limit=args.limit)
+        emit(result, args.json, human=json.dumps(result, indent=2, default=str)[:4000])
+        return EXIT_OK if result.get("status") in {"ok", "dry_run", "skipped"} else EXIT_ERROR
+    if args.action == "enable":
+        result = scheduler_enable(PROJECT_ROOT, settings, db, confirm=args.confirm)
+        emit(result, args.json, human=json.dumps(result, indent=2))
+        return EXIT_OK if result.get("enabled") else EXIT_ERROR
+    if args.action == "disable":
+        result = scheduler_disable(db, settings, confirm=args.confirm)
+        emit(result, args.json, human=json.dumps(result, indent=2))
+        return EXIT_OK
+    if args.action == "install":
+        from .scheduler import install_units
+        paths = install_units(PROJECT_ROOT, settings)
+        emit(paths, args.json, human=f"Installed units:\n{paths['service']}\n{paths['timer']}\nNot enabled.")
+        return EXIT_OK
+    raise CLIError(f"unknown scheduler action: {args.action}")
+
+
+def cmd_dashboard(args) -> int:
+    settings = get_settings()
+    pwd_ok, msg = check_password_strength(settings.dashboard_password)
+    if not pwd_ok:
+        raise CLIError(f"Dashboard cannot start: {msg}", EXIT_BLOCKED)
+    if len(settings.session_secret) < 16:
+        raise CLIError("Dashboard cannot start: CAREERPILOT_SESSION_SECRET is missing or too short.", EXIT_BLOCKED)
+    import uvicorn
+    print(f"CareerPilot dashboard: http://{settings.host}:{settings.port}")
+    uvicorn.run("careerpilot.web.app:app", host=settings.host, port=settings.port,
+                reload=args.reload, log_level="info")
+    return EXIT_OK
+
+
+def cmd_status(args) -> int:
+    settings, db = _db()
+    cache = get_preference(db, "profile_cache") or {}
+    evidence = cache.get("evidence") or {}
+    data = {
+        "version": __version__,
+        "mode": "local-only",
+        "data_dir": str(settings.data_dir),
+        "database": str(settings.db_path),
+        "schema_version": db.schema_version(),
+        "counts": {
+            "sources": db.count("job_source"),
+            "companies": db.count("company"),
+            "jobs": db.count("job"),
+            "matches": db.count("job_match"),
+            "applications": db.count("application"),
+            "outreach_drafts": db.count("outreach_draft"),
+            "resume_handoffs": db.count("resume_handoff"),
+            "interviews": db.count("interview"),
+            "recruiter_contacts": db.count("recruiter_contact"),
+            "reports": db.count("daily_report"),
+            "backups": len(list((settings.data_dir / "backups").glob("careerpilot-backup-*.zip")))
+            if (settings.data_dir / "backups").is_dir() else 0,
+        },
+        "profile": {
+            "source": evidence.get("source") or "none",
+            "revision": evidence.get("revision") or "none",
+            "skills": len(evidence.get("skills") or []),
+            "fetched_at": cache.get("fetched_at"),
+        },
+        "scheduler": scheduler_status(db, settings),
+        "overview": overview(db),
+    }
+    human = (
+        f"CareerPilot AI {data['version']} — schema v{data['schema_version']}\n"
+        f"Data: {data['data_dir']}\n"
+        + " | ".join(f"{k}: {v}" for k, v in data["counts"].items())
+        + f"\nProfile: {data['profile']['source']} ({data['profile']['revision']}, {data['profile']['skills']} skills)\n"
+        f"Scheduler: {'enabled' if data['scheduler']['enabled'] else 'disabled'} "
+        f"({data['scheduler']['configured_time']} {data['scheduler']['timezone']}, next {data['scheduler']['next_run']})"
+    )
+    emit(data, args.json, human=human)
+    return EXIT_OK
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="careerpilot", description=f"CareerPilot AI {__version__}")
+    parser.add_argument("--json", action="store_true", help="machine-readable output")
+    sub = parser.add_subparsers(dest="group", required=True)
+
+    p = sub.add_parser("init", help="Initialise data directory and database")
+    p.set_defaults(fn=cmd_init)
+
+    p = sub.add_parser("doctor", help="Check environment, config and integrations")
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p.set_defaults(fn=cmd_doctor)
+
+    p = sub.add_parser("config-check", help="Validate configuration")
+    p.set_defaults(fn=cmd_config_check)
+
+    p = sub.add_parser("status", help="Show platform status summary")
+    p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    p.set_defaults(fn=cmd_status)
+
+    p = sub.add_parser("sources", help="List or test job sources")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("list"); q.set_defaults(fn=cmd_sources)
+    q = sp.add_parser("test"); q.add_argument("--kind"); q.set_defaults(fn=cmd_sources)
+
+    p = sub.add_parser("jobs", help="Job discovery and records")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("scan"); q.add_argument("--limit", type=int); q.add_argument("--dry-run", action="store_true"); q.set_defaults(fn=cmd_jobs)
+    q = sp.add_parser("analyze"); q.add_argument("--limit", type=int, default=100); q.add_argument("--force", action="store_true"); q.add_argument("--refresh-profile", action="store_true"); q.set_defaults(fn=cmd_jobs)
+    q = sp.add_parser("list"); q.add_argument("--status"); q.add_argument("--company"); q.add_argument("--location")
+    q.add_argument("--source"); q.add_argument("--text"); q.add_argument("--limit", type=int, default=50)
+    q.add_argument("--order", default="match"); q.add_argument("--min-score", type=float); q.set_defaults(fn=cmd_jobs)
+    q = sp.add_parser("search"); q.add_argument("query"); q.add_argument("--limit", type=int, default=50); q.set_defaults(fn=cmd_jobs)
+    q = sp.add_parser("show"); q.add_argument("job_id"); q.set_defaults(fn=cmd_jobs)
+    q = sp.add_parser("shortlist"); q.add_argument("job_id"); q.add_argument("--notes"); q.set_defaults(fn=cmd_jobs)
+    q = sp.add_parser("import"); q.add_argument("--url"); q.add_argument("--file"); q.set_defaults(fn=cmd_jobs)
+
+    p = sub.add_parser("companies", help="Company registry and research")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("list"); q.set_defaults(fn=cmd_companies)
+    q = sp.add_parser("research"); q.add_argument("company", nargs="?"); q.add_argument("--all", action="store_true"); q.add_argument("--limit", type=int, default=20); q.set_defaults(fn=cmd_companies)
+    q = sp.add_parser("show"); q.add_argument("company"); q.set_defaults(fn=cmd_companies)
+
+    p = sub.add_parser("recruiters", help="Public recruiter contacts")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("list"); q.add_argument("--job"); q.add_argument("--company"); q.add_argument("--all", action="store_true"); q.set_defaults(fn=cmd_recruiters)
+    q = sp.add_parser("research"); q.add_argument("--job", required=True); q.set_defaults(fn=cmd_recruiters)
+
+    p = sub.add_parser("applications", help="Application tracker")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("list"); q.add_argument("--status"); q.add_argument("--text"); q.add_argument("--limit", type=int, default=100); q.set_defaults(fn=cmd_applications)
+    q = sp.add_parser("show"); q.add_argument("application_id"); q.set_defaults(fn=cmd_applications)
+    q = sp.add_parser("create"); q.add_argument("job_id"); q.add_argument("--notes"); q.set_defaults(fn=cmd_applications)
+    q = sp.add_parser("status"); q.add_argument("application_id"); q.add_argument("new_status", choices=STATUSES)
+    q.add_argument("--note"); q.add_argument("--confirmation"); q.set_defaults(fn=cmd_applications)
+    q = sp.add_parser("note"); q.add_argument("application_id"); q.add_argument("note"); q.set_defaults(fn=cmd_applications)
+    q = sp.add_parser("followup"); q.add_argument("application_id"); q.add_argument("date"); q.add_argument("--note"); q.set_defaults(fn=cmd_applications)
+    q = sp.add_parser("kanban"); q.set_defaults(fn=cmd_applications)
+    q = sp.add_parser("stats"); q.add_argument("--days", type=int, default=7); q.set_defaults(fn=cmd_applications)
+
+    p = sub.add_parser("resume", help="Resume Harness handoff")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("handoff"); q.add_argument("application_id"); q.set_defaults(fn=cmd_resume)
+    q = sp.add_parser("attach"); q.add_argument("handoff_id"); q.add_argument("--ref", required=True); q.set_defaults(fn=cmd_resume)
+    q = sp.add_parser("status"); q.set_defaults(fn=cmd_resume)
+    q = sp.add_parser("packet"); q.add_argument("application_id"); q.set_defaults(fn=cmd_resume)
+
+    p = sub.add_parser("outreach", help="Recruiter outreach drafts")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("draft"); q.add_argument("application_id"); q.add_argument("kind")
+    q.add_argument("--email"); q.add_argument("--name"); q.set_defaults(fn=cmd_outreach)
+    q = sp.add_parser("list"); q.add_argument("--application-id"); q.add_argument("--status"); q.set_defaults(fn=cmd_outreach)
+    q = sp.add_parser("show"); q.add_argument("draft_id"); q.set_defaults(fn=cmd_outreach)
+    q = sp.add_parser("edit"); q.add_argument("draft_id"); q.add_argument("--subject"); q.add_argument("--body")
+    q.add_argument("--email"); q.add_argument("--name"); q.set_defaults(fn=cmd_outreach)
+    q = sp.add_parser("approve"); q.add_argument("draft_id"); q.add_argument("--approver"); q.add_argument("--confirm", required=True); q.set_defaults(fn=cmd_outreach)
+    q = sp.add_parser("export"); q.add_argument("draft_id"); q.set_defaults(fn=cmd_outreach)
+    q = sp.add_parser("sent"); q.add_argument("draft_id"); q.add_argument("--confirm", required=True); q.add_argument("--note"); q.set_defaults(fn=cmd_outreach)
+    q = sp.add_parser("reply"); q.add_argument("draft_id"); q.add_argument("summary"); q.set_defaults(fn=cmd_outreach)
+
+    p = sub.add_parser("interviews", help="Interview preparation")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("prep"); q.add_argument("application_id"); q.set_defaults(fn=cmd_interviews)
+    q = sp.add_parser("evaluate"); q.add_argument("interview_id"); q.add_argument("--question", required=True); q.add_argument("--answer", required=True); q.set_defaults(fn=cmd_interviews)
+
+    p = sub.add_parser("skills", help="Skill gap analysis")
+    p.add_argument("--days", type=int, default=60)
+    p.set_defaults(fn=cmd_skills)
+
+    p = sub.add_parser("reports", help="Daily and monthly reports")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("daily"); q.add_argument("--date"); q.add_argument("--no-notify", action="store_true"); q.set_defaults(fn=cmd_reports)
+    q = sp.add_parser("monthly"); q.set_defaults(fn=cmd_reports)
+    q = sp.add_parser("overview"); q.set_defaults(fn=cmd_reports)
+
+    p = sub.add_parser("profile", help="Candidate projection status")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("status"); q.add_argument("--refresh", action="store_true"); q.set_defaults(fn=cmd_profile)
+    q = sp.add_parser("init-manual"); q.add_argument("--force", action="store_true"); q.set_defaults(fn=cmd_profile)
+
+    p = sub.add_parser("backup", help="Backup, restore, export, delete")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("create"); q.add_argument("--label"); q.set_defaults(fn=cmd_backup)
+    q = sp.add_parser("restore"); q.add_argument("path"); q.add_argument("--confirm", required=True); q.set_defaults(fn=cmd_backup)
+    q = sp.add_parser("export"); q.set_defaults(fn=cmd_backup)
+    q = sp.add_parser("delete"); q.add_argument("--confirm", required=True); q.set_defaults(fn=cmd_backup)
+
+    p = sub.add_parser("scheduler", help="Daily automation")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("status"); q.set_defaults(fn=cmd_scheduler)
+    q = sp.add_parser("run"); q.add_argument("--dry-run", action="store_true"); q.add_argument("--limit", type=int); q.set_defaults(fn=cmd_scheduler)
+    q = sp.add_parser("install"); q.set_defaults(fn=cmd_scheduler)
+    q = sp.add_parser("enable"); q.add_argument("--confirm", required=True); q.set_defaults(fn=cmd_scheduler)
+    q = sp.add_parser("disable"); q.add_argument("--confirm", required=True); q.set_defaults(fn=cmd_scheduler)
+
+    p = sub.add_parser("dashboard", help="Run the local dashboard")
+    p.add_argument("--reload", action="store_true")
+    p.set_defaults(fn=cmd_dashboard)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    as_json = getattr(args, "json", False)
+    try:
+        return args.fn(args)
+    except CLIError as exc:
+        if as_json:
+            emit({"error": str(exc), "code": exc.code}, True)
+        else:
+            print(f"ERROR: {exc}", file=sys.stderr)
+        return exc.code
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    except KeyboardInterrupt:
+        print("Interrupted.", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

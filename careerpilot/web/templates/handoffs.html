@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Resume handoff · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Resume handoff</h1>
+    <div class="sub">One controlled connection. Resume Harness stays independent and owns all resume writing.</div></div>
+</div>
+
+<div class="notice">
+  CareerPilot prepares a job packet and records the returned reference. It never writes to the Resume Harness,
+  never reads its private files, and never claims a resume exists without a verified file.
+  <a href="/applications">Choose an application</a> to create a packet.
+</div>
+
+<section class="card">
+  <h2>Handoffs</h2>
+  {% if handoffs %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Application</th><th>Status</th><th>Packet</th><th>Reference</th><th>Updated</th></tr></thead>
+    <tbody>
+    {% for h in handoffs %}
+    <tr><td><a href="/applications/{{ h.application_id }}">{{ h.company }} — {{ h.title }}</a></td>
+      <td><span class="badge">{{ h.status }}</span></td>
+      <td class="mono small">{{ h.packet_path }}</td>
+      <td class="small">{{ h.rh_output_ref or 'not attached' }}</td>
+      <td class="nowrap">{{ h.updated_at[:16] }}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% else %}<p class="muted">No handoffs yet.</p>{% endif %}
+</section>
+
+{% if candidates %}
+<section class="card" style="margin-top:1rem">
+  <h2>Applications ready for a packet</h2>
+  <ul class="list-clean">
+    {% for a in candidates %}
+    <li class="btn-row" style="justify-content:space-between">
+      <div><a href="/applications/{{ a.id }}">{{ a.company }} — {{ a.title }}</a>
+        <div class="muted small">{{ a.status }}</div></div>
+      <form method="post" action="/handoffs/{{ a.id }}/create"><input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="btn small primary" type="submit">Create packet</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

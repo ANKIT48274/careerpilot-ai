@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Outreach · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Outreach centre</h1>
+    <div class="sub">Draft only. Sending requires per-message approval and is otherwise manual.</div></div>
+</div>
+
+<div class="notice">LinkedIn is text-only: no bots, no scraping, no automated connection requests.
+  Email drafts export as .eml files for manual sending unless SMTP is explicitly configured and approved.</div>
+
+<section class="card">
+  <h2>Create a grounded draft</h2>
+  <form method="post" action="/outreach/draft" class="filters">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div><label for="application_id">Application</label>
+      <select id="application_id" name="application_id" required>
+        {% for a in applications %}<option value="{{ a.id }}">{{ a.company }} — {{ a.title }}</option>{% endfor %}
+      </select></div>
+    <div><label for="kind">Type</label><select id="kind" name="kind">
+      {% for key, label in labels.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+    </select></div>
+    <div><label for="email">Recipient email (optional)</label><input id="email" name="email"></div>
+    <div><button class="btn primary" type="submit">Create draft</button></div>
+  </form>
+</section>
+
+<section class="card" style="margin-top:1rem">
+  <h2>Drafts</h2>
+  {% if drafts %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Subject</th><th>Type</th><th>Recipient</th><th>Status</th><th>Created</th><th></th></tr></thead>
+    <tbody>
+    {% for d in drafts %}
+    <tr><td>{{ d.subject }}</td><td><span class="badge">{{ labels.get(d.kind, d.kind) }}</span></td>
+      <td class="small">{{ d.recipient_email or 'no public recipient' }}</td>
+      <td><span class="badge {% if d.status == 'approved' %}good{% elif d.status == 'sent' %}info{% endif %}">{{ d.status }}</span></td>
+      <td class="nowrap">{{ d.created_at[:16] }}</td>
+      <td><a class="btn small" href="/outreach/{{ d.id }}">Open</a></td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% else %}<p class="muted">No drafts yet.</p>{% endif %}
+</section>
+{% endblock %}

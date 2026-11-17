@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Interviews · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Interview preparation</h1>
+    <div class="sub">Questions come from the actual job description and your verified profile evidence.</div></div>
+</div>
+
+<section class="card">
+  <h2>Generate preparation</h2>
+  <form method="post" action="/interviews/none/prep" id="prepform" class="filters" onsubmit="this.action='/interviews/'+this.application_id.value+'/prep'">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div><label for="application_id">Application</label>
+      <select id="application_id" name="application_id" required>
+        {% for a in applications %}<option value="{{ a.id }}">{{ a.company }} — {{ a.title }}</option>{% endfor %}
+      </select></div>
+    <div><button class="btn primary" type="submit">Generate questions</button></div>
+  </form>
+</section>
+
+{% for i in interviews %}
+<section class="card" style="margin-top:1rem" id="{{ i.id }}">
+  <div class="page-head"><div><h2>{{ i.company }} — {{ i.title }}</h2>
+    <div class="sub">{{ i.round }} · {{ i.status }} · {{ i.created_at[:16] }}</div></div>
+    <a class="btn small" href="/applications/{{ i.application_id }}">Application</a></div>
+  {% set questions = i.questions_json|from_json %}
+  {% if questions %}
+    <ol>
+    {% for q in questions %}
+      <li style="margin-bottom:.8rem">
+        <div><span class="badge">{{ q.category }}</span> <strong>{{ q.question }}</strong></div>
+        <div class="muted small">{{ q.suggested_evidence }}</div>
+        <details><summary>Practise this answer</summary>
+          <form method="post" action="/interviews/{{ i.id }}/evaluate">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="hidden" name="question" value="{{ q.question }}">
+            <label>Your answer</label><textarea name="answer" rows="5"></textarea>
+            <button class="btn small" type="submit" style="margin-top:.4rem">Evaluate (heuristic)</button>
+          </form>
+        </details>
+      </li>
+    {% endfor %}
+    </ol>
+  {% else %}<p class="muted">No questions stored.</p>{% endif %}
+</section>
+{% endfor %}
+{% endblock %}

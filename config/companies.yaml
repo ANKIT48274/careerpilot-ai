@@ -1,0 +1,219 @@
+# Target company registry (seed). Editable from the dashboard and via CLI.
+# ats_kind: greenhouse | lever | ashby | careers_page | none
+# Only public board tokens / official careers URLs are stored here.
+# Every board below was verified live on 2026-11-17 (see docs/CONNECTORS.md).
+companies:
+  # --- Verified public ATS boards (security / cloud / infrastructure relevance) ---
+  - name: "Cloudflare"
+    domain: "cloudflare.com"
+    website: "https://www.cloudflare.com"
+    careers_url: "https://www.cloudflare.com/careers/jobs/"
+    ats_kind: "greenhouse"
+    ats_token: "cloudflare"
+    industry: "Cloud networking and security"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["Network Security Engineer", "Security Analyst", "Network Engineer"]
+  - name: "Datadog"
+    domain: "datadoghq.com"
+    website: "https://www.datadoghq.com"
+    careers_url: "https://careers.datadoghq.com"
+    ats_kind: "greenhouse"
+    ats_token: "datadog"
+    industry: "Observability and cloud security"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["Security Analyst", "SOC Analyst L1", "IT Infrastructure Engineer"]
+  - name: "Okta"
+    domain: "okta.com"
+    website: "https://www.okta.com"
+    careers_url: "https://www.okta.com/company/careers/"
+    ats_kind: "greenhouse"
+    ats_token: "okta"
+    industry: "Identity and access management"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["Security Analyst", "AI Security Engineer", "Network Security Engineer"]
+  - name: "Zscaler"
+    domain: "zscaler.com"
+    website: "https://www.zscaler.com"
+    careers_url: "https://www.zscaler.com/careers"
+    ats_kind: "greenhouse"
+    ats_token: "zscaler"
+    industry: "Cloud security"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["Network Security Engineer", "SOC Analyst L1", "Security Analyst"]
+  - name: "CloudSEK"
+    domain: "cloudsek.com"
+    website: "https://www.cloudsek.com"
+    careers_url: "https://www.cloudsek.com/careers"
+    ats_kind: "greenhouse"
+    ats_token: "cloudsek"
+    industry: "Cyber threat intelligence"
+    locations: ["Bangalore, Karnataka, India", "Remote"]
+    target_roles: ["Security Analyst", "SOC Analyst L1", "AI Security Engineer", "Penetration Tester"]
+  - name: "Druva"
+    domain: "druva.com"
+    website: "https://www.druva.com"
+    careers_url: "https://www.druva.com/company/careers/"
+    ats_kind: "greenhouse"
+    ats_token: "druva"
+    industry: "Cloud data protection"
+    locations: ["Pune, Maharashtra, India", "Remote", "Global"]
+    target_roles: ["Security Analyst", "IT Infrastructure Engineer", "Network Engineer"]
+  - name: "Netskope"
+    domain: "netskope.com"
+    website: "https://www.netskope.com"
+    careers_url: "https://www.netskope.com/company/careers"
+    ats_kind: "greenhouse"
+    ats_token: "netskope"
+    industry: "Cloud access security broker"
+    locations: ["Bangalore, Karnataka, India", "Remote", "Global"]
+    target_roles: ["Network Security Engineer", "Security Analyst", "SOC Analyst L1"]
+  - name: "SafeBreach"
+    domain: "safebreach.com"
+    website: "https://www.safebreach.com"
+    careers_url: "https://www.safebreach.com/careers/"
+    ats_kind: "greenhouse"
+    ats_token: "safebreach"
+    industry: "Breach and attack simulation"
+    locations: ["Tel Aviv, Israel", "Remote"]
+    target_roles: ["Security Analyst", "Penetration Tester", "AI Red Team Engineer"]
+  - name: "Elastic"
+    domain: "elastic.co"
+    website: "https://www.elastic.co"
+    careers_url: "https://www.elastic.co/careers"
+    ats_kind: "greenhouse"
+    ats_token: "elastic"
+    industry: "Search and security analytics"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["Security Analyst", "SOC Analyst L1", "IT Infrastructure Engineer"]
+  - name: "GitLab"
+    domain: "gitlab.com"
+    website: "https://about.gitlab.com"
+    careers_url: "https://about.gitlab.com/jobs/"
+    ats_kind: "greenhouse"
+    ats_token: "gitlab"
+    industry: "DevSecOps platform"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["Security Analyst", "AI Security Engineer", "IT Infrastructure Engineer"]
+  - name: "MongoDB"
+    domain: "mongodb.com"
+    website: "https://www.mongodb.com"
+    careers_url: "https://www.mongodb.com/careers"
+    ats_kind: "greenhouse"
+    ats_token: "mongodb"
+    industry: "Database platform"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["Security Analyst", "IT Infrastructure Engineer", "Network Engineer"]
+  - name: "Databricks"
+    domain: "databricks.com"
+    website: "https://www.databricks.com"
+    careers_url: "https://www.databricks.com/company/careers"
+    ats_kind: "greenhouse"
+    ats_token: "databricks"
+    industry: "Data and AI platform"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["AI Security Engineer", "AI Red Team Engineer", "Security Analyst"]
+  - name: "Bitwarden"
+    domain: "bitwarden.com"
+    website: "https://bitwarden.com"
+    careers_url: "https://bitwarden.com/careers/"
+    ats_kind: "greenhouse"
+    ats_token: "bitwarden"
+    industry: "Password management"
+    locations: ["Remote", "Global"]
+    target_roles: ["Security Analyst", "Network Security Engineer"]
+  - name: "Tailscale"
+    domain: "tailscale.com"
+    website: "https://tailscale.com"
+    careers_url: "https://tailscale.com/careers"
+    ats_kind: "greenhouse"
+    ats_token: "tailscale"
+    industry: "Zero-trust networking"
+    locations: ["Remote", "Global"]
+    target_roles: ["Network Engineer", "Network Security Engineer", "Security Analyst"]
+  - name: "Sumo Logic"
+    domain: "sumologic.com"
+    website: "https://www.sumologic.com"
+    careers_url: "https://www.sumologic.com/company/careers/"
+    ats_kind: "greenhouse"
+    ats_token: "sumologic"
+    industry: "Cloud SIEM and observability"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["SOC Analyst L1", "Security Analyst"]
+  - name: "Axonius"
+    domain: "axonius.com"
+    website: "https://www.axonius.com"
+    careers_url: "https://www.axonius.com/company/careers"
+    ats_kind: "greenhouse"
+    ats_token: "axonius"
+    industry: "Cyber asset management"
+    locations: ["Tel Aviv, Israel", "Remote", "Global"]
+    target_roles: ["Security Analyst", "IT Infrastructure Engineer"]
+
+  # --- Verified Lever boards ---
+  - name: "Gopuff"
+    domain: "gopuff.com"
+    website: "https://www.gopuff.com"
+    careers_url: "https://www.gopuff.com/careers"
+    ats_kind: "lever"
+    ats_token: "gopuff"
+    industry: "Commerce and logistics"
+    locations: ["Remote", "Global"]
+    target_roles: ["Security Analyst", "IT Infrastructure Engineer"]
+  - name: "CRED"
+    domain: "cred.club"
+    website: "https://cred.club"
+    careers_url: "https://careers.cred.club"
+    ats_kind: "lever"
+    ats_token: "cred"
+    industry: "Fintech"
+    locations: ["Bangalore, Karnataka, India", "Remote"]
+    target_roles: ["Security Analyst", "IT Infrastructure Engineer", "Network Engineer"]
+  - name: "Meesho"
+    domain: "meesho.com"
+    website: "https://www.meesho.com"
+    careers_url: "https://careers.meesho.com"
+    ats_kind: "lever"
+    ats_token: "meesho"
+    industry: "E-commerce"
+    locations: ["Bangalore, Karnataka, India", "Remote", "India"]
+    target_roles: ["Security Analyst", "SOC Analyst L1", "IT Infrastructure Engineer"]
+
+  # --- Verified Ashby board ---
+  - name: "OpenAI"
+    domain: "openai.com"
+    website: "https://openai.com"
+    careers_url: "https://openai.com/careers"
+    ats_kind: "ashby"
+    ats_token: "openai"
+    industry: "Artificial intelligence"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["AI Security Engineer", "AI Red Team Engineer", "Security Analyst"]
+
+  # --- India-based security / IT companies (official careers pages, anchor fallback) ---
+  - name: "TAC Security"
+    domain: "tacsecurity.com"
+    website: "https://www.tacsecurity.com"
+    careers_url: "https://www.tacsecurity.com/careers/"
+    ats_kind: "careers_page"
+    ats_token: null
+    industry: "Vulnerability management"
+    locations: ["Delhi NCR, India"]
+    target_roles: ["VAPT Engineer", "Penetration Tester", "Security Analyst"]
+  - name: "Sequretek"
+    domain: "sequretek.com"
+    website: "https://www.sequretek.com"
+    careers_url: "https://www.sequretek.com/careers"
+    ats_kind: "careers_page"
+    ats_token: null
+    industry: "Managed security services"
+    locations: ["Mumbai, Maharashtra, India", "Pune, Maharashtra, India"]
+    target_roles: ["SOC Analyst L1", "Security Analyst", "Network Security Engineer"]
+  - name: "Persistent Systems"
+    domain: "persistent.com"
+    website: "https://www.persistent.com"
+    careers_url: "https://www.persistent.com/careers/"
+    ats_kind: "careers_page"
+    ats_token: null
+    industry: "IT services"
+    locations: ["Pune, Maharashtra, India", "Indore, Madhya Pradesh, India", "Hyderabad, Telangana, India"]
+    target_roles: ["SOC Analyst L1", "Security Analyst", "IT Infrastructure Engineer"]

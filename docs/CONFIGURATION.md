@@ -1,0 +1,153 @@
+# Configuration
+
+CareerPilot separates **non-secret settings** (`config/*.yaml`) from **secrets**
+(`.env`). Search preferences are seeded from YAML into SQLite and can be changed
+later from the dashboard without editing YAML.
+
+Never put secrets in `config/*.yaml`. Never commit `.env`.
+
+## `config/settings.yaml`
+
+### `app`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | `CareerPilot AI` | Display name |
+| `timezone` | `Asia/Kolkata` | Reporting timezone |
+
+### `search`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `locations` | Indore, Remote, Ahmedabad, Anywhere in India, Bengaluru, Pune, Mumbai, Hyderabad, Delhi NCR | Ordered preference list; `label`, `city`, `region`, `country`, `remote`, `priority` |
+| `roles` | 9 target roles | VAPT Engineer, Penetration Tester, Network Security Engineer, AI Security Engineer, AI Red Team Engineer, Network Engineer, SOC Analyst L1, Security Analyst, IT Infrastructure Engineer |
+| `work_modes` | onsite, hybrid, remote | Accepted work modes |
+| `experience.primary_labels` | fresher, graduate trainee, entry-level, junior, associate, SOC L1 | Early-career signals |
+| `experience.primary_max_years` | `1` | Primary experience ceiling |
+| `experience.secondary_min_years` | `1` | Secondary band start |
+| `experience.secondary_max_years` | `3` | Jobs above this are skipped |
+| `experience.include_secondary` | `true` | Allow the 1–3 year band |
+| `salary.min` / `salary.max` | `null` | No salary filter; published salary is only recorded |
+| `freshness_days` | `60` | Freshness window |
+| `max_jobs_per_source` | `500` | Per-board fetch cap |
+| `title_filter_enabled` | `true` | Enable the title gate |
+| `title_exclude_tokens` | long list | Senior/sales/hardware/manager/architect tokens that fail the gate |
+
+### `matching`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `weights.*` | 30/10/15/10/10/10/8/4/3 | Score weights; normalised to 100 |
+| `mandatory_met_ratio` | `0.6` | Coverage threshold for a "met" mandatory set |
+| `recommendation_thresholds.strong` | `75` | Strong verdict |
+| `recommendation_thresholds.consider` | `55` | Consider verdict |
+| `recommendation_thresholds.weak` | `35` | Weak verdict; below is poor |
+
+### `matching_profile`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `source` | `resume_harness` | `resume_harness` or `manual` |
+| `person_slug` | `""` | Empty = auto-detect when exactly one person exists |
+| `max_age_hours` | `24` | Cache lifetime for the projection |
+
+### `company_research`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Public research on/off |
+| `max_pages_per_company` | `2` | Bounded fetch count |
+| `request_timeout_seconds` | `15` | Per-request timeout |
+| `user_agent` | `CareerPilotAI/1.0 ...` | Honest identifying UA |
+
+### `recruiter`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Public contact discovery |
+| `allow_third_party_search` | `false` | Only official/public sources |
+| `max_contacts_per_job` | `5` | Bound per job |
+
+### `outreach`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `mode` | `draft_only` | The only supported mode |
+| `daily_limit` | `5` | Advisory manual-send cap |
+| `require_approval` | `true` | Approval before export/send |
+
+### `scheduler`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | Never auto-enabled |
+| `time` | `08:30` | Daily run time |
+| `timezone` | `Asia/Kolkata` | Timer timezone |
+| `retry_attempts` | `2` | Connector retries |
+| `retry_backoff_seconds` | `20` | Retry backoff |
+| `max_run_minutes` | `30` | Lock expiry |
+
+### `notifications`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `dashboard` | `true` | In-app notifications |
+| `desktop` | `true` | `notify-send` when available |
+| `email` | `false` | Email notifications are not configured |
+
+### `security`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `block_private_networks` | `true` | SSRF guard |
+| `allowed_extra_hosts` | `[]` | Explicit exceptions (empty) |
+| `max_response_bytes` | `32000000` | Hard response cap (Ashby/OpenAI is large) |
+| `session_hours` | `12` | Dashboard session lifetime |
+| `csrf_required` | `true` | CSRF on every POST |
+
+## `config/sources.yaml`
+
+- `sources[]`: enabled connector registry (`greenhouse`, `lever`, `ashby`,
+  `careers_page`, `feed`, `manual`).
+- `boards.greenhouse/lever/ashby`: public board tokens. Tokens are public
+  identifiers, not credentials.
+- `ats_hosts`: hosts recognised by the URL importer.
+- `restricted_platforms`: platforms that are never automated.
+
+## `config/companies.yaml`
+
+Seed company registry. Each entry has `name`, `domain`, `website`,
+`careers_url`, `ats_kind`, `ats_token`, `industry`, `locations`, and
+`target_roles`. Only public tokens and official URLs are stored.
+
+## `.env`
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `CAREERPILOT_DATA_DIR` | yes | Private data directory outside the source tree |
+| `CAREERPILOT_DASHBOARD_USER` | no | Dashboard username (default `ankit`) |
+| `CAREERPILOT_DASHBOARD_PASSWORD` | yes for dashboard | 10+ characters; placeholder rejected |
+| `CAREERPILOT_SESSION_SECRET` | yes for dashboard | 16+ characters; signs session cookies |
+| `CAREERPILOT_HOST` | no | Bind address (default `127.0.0.1`) |
+| `CAREERPILOT_PORT` | no | Port (default `8765`) |
+| `RESUME_HARNESS_DIR` | no | Harness path (default `~/resume-harness`) |
+| `RESUME_HARNESS_PYTHON` | no | Interpreter (default `python3`) |
+| `RESUME_HARNESS_PERSON` | no | Person slug; empty auto-detects |
+| `CAREERPILOT_SMTP_*` | no | Sending is blocked unless all are set and approved |
+
+The bootstrap script writes `.env` with mode `0600`. Reading the generated
+password:
+
+```bash
+sed -n 's/^CAREERPILOT_DASHBOARD_PASSWORD=//p' .env
+```
+
+## Preference precedence
+
+1. Values stored in the database `preference` table (dashboard/CLI changes).
+2. Seed values from `config/settings.yaml` on first run.
+3. Built-in defaults.
+
+Changing `config/settings.yaml` does not overwrite explicit database
+preferences. Use the dashboard or reset the relevant preference if you want the
+YAML seed to apply again.

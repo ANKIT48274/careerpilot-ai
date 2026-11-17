@@ -1,0 +1,71 @@
+# Job source registry. Public, documented endpoints only.
+# Verified live on 2026-11-17 (see CONNECTORS.md for the test record).
+sources:
+  - id: greenhouse
+    kind: greenhouse
+    name: "Greenhouse public job boards"
+    enabled: true
+  - id: lever
+    kind: lever
+    name: "Lever public postings"
+    enabled: true
+  - id: ashby
+    kind: ashby
+    name: "Ashby public job postings"
+    enabled: true
+  - id: company_careers
+    kind: careers_page
+    name: "Official company career pages (HTML/JSON-LD)"
+    enabled: true
+  - id: feeds
+    kind: feed
+    name: "Candidate-supplied job alert feeds (RSS/Atom)"
+    enabled: true
+  - id: manual_import
+    kind: manual
+    name: "Candidate-supplied job links (URL import)"
+    enabled: true
+
+# Boards that were reachable and returned listings at build time.
+# Tokens are public board identifiers, not credentials.
+boards:
+  greenhouse:
+    - {company: "Cloudflare", token: "cloudflare", domain: "cloudflare.com"}
+    - {company: "Datadog", token: "datadog", domain: "datadoghq.com"}
+    - {company: "Okta", token: "okta", domain: "okta.com"}
+    - {company: "Zscaler", token: "zscaler", domain: "zscaler.com"}
+    - {company: "CloudSEK", token: "cloudsek", domain: "cloudsek.com"}
+    - {company: "Druva", token: "druva", domain: "druva.com"}
+    - {company: "Netskope", token: "netskope", domain: "netskope.com"}
+    - {company: "SafeBreach", token: "safebreach", domain: "safebreach.com"}
+    - {company: "Elastic", token: "elastic", domain: "elastic.co"}
+    - {company: "GitLab", token: "gitlab", domain: "gitlab.com"}
+    - {company: "MongoDB", token: "mongodb", domain: "mongodb.com"}
+    - {company: "Databricks", token: "databricks", domain: "databricks.com"}
+    - {company: "Bitwarden", token: "bitwarden", domain: "bitwarden.com"}
+    - {company: "Tailscale", token: "tailscale", domain: "tailscale.com"}
+    - {company: "Sumo Logic", token: "sumologic", domain: "sumologic.com"}
+    - {company: "Axonius", token: "axonius", domain: "axonius.com"}
+  lever:
+    - {company: "Gopuff", token: "gopuff", domain: "gopuff.com"}
+    - {company: "CRED", token: "cred", domain: "cred.club"}
+    - {company: "Meesho", token: "meesho", domain: "meesho.com"}
+  ashby:
+    - {company: "OpenAI", token: "openai", domain: "openai.com"}
+
+# Public ATS hosts, used by the URL importer to recognise a pasted job URL.
+ats_hosts:
+  greenhouse: ["boards.greenhouse.io", "job-boards.greenhouse.io"]
+  lever: ["jobs.lever.co"]
+  ashby: ["jobs.ashbyhq.com"]
+
+# Platforms that are NOT automated (login/CAPTCHA/ToS restrictions).
+# CareerPilot supports email-alert ingestion or manual URL import for these.
+restricted_platforms:
+  - {name: "LinkedIn", reason: "No public job API; scraping and login automation are not permitted."}
+  - {name: "Naukri", reason: "Requires login; automated scraping not permitted. Use job-alert email ingestion."}
+  - {name: "Indeed", reason: "No public apply API; automated access is restricted. Use alert emails or manual import."}
+  - {name: "Foundit", reason: "Requires session; use alert emails or manual import."}
+  - {name: "Instahyre", reason: "Requires account; use manual import."}
+  - {name: "Cutshort", reason: "Requires account; use manual import."}
+  - {name: "Wellfound", reason: "Requires account; use manual import."}

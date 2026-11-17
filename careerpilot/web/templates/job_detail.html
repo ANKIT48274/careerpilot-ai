@@ -1,0 +1,173 @@
+{% extends "base.html" %}
+{% block title %}{{ job.title }} · {{ job.company_name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ job.title }}</h1>
+    <div class="sub">{{ job.company_name }} · {{ job.location or 'location not published' }} ·
+      <span class="badge">{{ job.source_platform }}</span>
+      <span class="badge {% if job.status == 'active' %}good{% elif job.status in ['expired','closed'] %}bad{% endif %}">{{ job.status }}</span>
+      {% if job.saved %}<span class="badge info">saved</span>{% endif %}
+    </div>
+  </div>
+  <div class="btn-row">
+    {% if job.application_url %}<a class="btn" href="{{ job.application_url }}" target="_blank" rel="noopener noreferrer">Official application</a>{% endif %}
+    <form method="post" action="/jobs/{{ job.id }}/save"><input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">{% if job.saved %}Saved{% else %}Save job{% endif %}</button></form>
+    <form method="post" action="/jobs/{{ job.id }}/analyze"><input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">Re-analyse match</button></form>
+    {% if not application %}
+    <form method="post" action="/jobs/{{ job.id }}/shortlist"><input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn primary" type="submit">Shortlist</button></form>
+    {% endif %}
+  </div>
+</div>
+
+{% if job.injection_flags %}
+<div class="alert"><strong>Untrusted job text notice.</strong> This posting contains instruction-like text
+({{ job.injection_flags|join(', ') }}). CareerPilot stored it as data and did not follow it.</div>
+{% endif %}
+
+<div class="grid cols-2">
+  <section class="card">
+    <h2>Job facts</h2>
+    <dl class="kv">
+      <dt>Official URL</dt><dd>{% if job.official_url %}<a href="{{ job.official_url }}" target="_blank" rel="noopener noreferrer">{{ job.official_url }}</a>{% else %}not published{% endif %}</dd>
+      <dt>Apply URL</dt><dd>{% if job.application_url %}<a href="{{ job.application_url }}" target="_blank" rel="noopener noreferrer">{{ job.application_url }}</a>{% else %}not published{% endif %}</dd>
+      <dt>Work mode</dt><dd>{{ job.work_mode or 'not published' }}</dd>
+      <dt>Employment</dt><dd>{{ job.employment_type or 'not published' }}</dd>
+      <dt>Experience</dt><dd>{% if job.exp_min is not none %}{{ job.exp_min|round(0)|int }}–{{ job.exp_max|round(0)|int if job.exp_max is not none else '' }} years ({{ job.exp_basis or 'unknown basis' }}){% else %}not published{% endif %}</dd>
+      <dt>Education</dt><dd>{{ job.education_requirement or 'not published' }}</dd>
+      <dt>Salary</dt><dd>{% if job.salary_min %}{{ job.salary_currency or '' }} {{ job.salary_min|round(0)|int }}{% if job.salary_max and job.salary_max != job.salary_min %}–{{ job.salary_max|round(0)|int }}{% endif %} / {{ job.salary_period or 'period unknown' }}{% else %}not publicly published{% endif %}</dd>
+      <dt>Published</dt><dd>{{ job.published_date or 'not published' }}</dd>
+      <dt>Deadline</dt><dd>{{ job.deadline or 'not published' }}</dd>
+      <dt>Discovered</dt><dd>{{ job.discovered_at[:16] }}</dd>
+    </dl>
+    <div class="btn-row" style="margin-top:.8rem">
+      <form method="post" action="/jobs/{{ job.id }}/research-company"><input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="btn small" type="submit">Research company</button></form>
+      <form method="post" action="/jobs/{{ job.id }}/research-recruiter"><input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="btn small" type="submit">Find public recruiter contact</button></form>
+      <form method="post" action="/jobs/{{ job.id }}/ignore"><input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="btn small ghost" type="submit">Ignore job</button></form>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Requirements</h2>
+    <p class="muted small">Extracted deterministically from the posting. Anything not in the catalogue is ignored rather than guessed.</p>
+    <h3>Mandatory</h3>
+    <div class="chips">
+      {% for s in req.mandatory %}
+        {% set missing = match and (s in (match.missing|join(' '))) %}
+        <span class="chip {% if missing %}miss{% else %}hit{% endif %}">{{ s }}</span>
+      {% else %}<span class="muted small">None extracted.</span>{% endfor %}
+    </div>
+    <h3 style="margin-top:.7rem">Preferred</h3>
+    <div class="chips">
+      {% for s in req.preferred %}<span class="chip">{{ s }}</span>{% else %}<span class="muted small">None extracted.</span>{% endfor %}
+    </div>
+    <h3 style="margin-top:.7rem">Certifications mentioned</h3>
+    <div class="chips">
+      {% for s in req.certifications %}<span class="chip">{{ s }}</span>{% else %}<span class="muted small">None.</span>{% endfor %}
+    </div>
+  </section>
+</div>
+
+<section class="card" style="margin-top:1rem">
+  <h2>Matching explanation</h2>
+  {% if match %}
+    <div class="btn-row" style="justify-content:space-between">
+      <div><span class="score {% if match.score >= 75 %}s1{% elif match.score >= 55 %}s2{% elif match.score >= 35 %}s3{% else %}s4{% endif %}" style="font-size:1.8rem">{{ '%.1f'|format(match.score) }}</span>
+        <span class="badge">{{ match.verdict }}</span></div>
+      <div class="muted small">Profile {{ match.profile_revision }}</div>
+    </div>
+    <p><strong>Recommendation:</strong> {{ match.recommendation }}</p>
+    <p class="muted small">CareerPilot relevance score. Not an official ATS score and not a prediction of an employer decision.</p>
+
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Category</th><th>Score</th><th>Weight</th><th>Points</th><th>Why</th></tr></thead>
+      <tbody>
+      {% for name, item in match.breakdown.items() %}
+        <tr><td>{{ name|replace('_',' ')|title }}</td>
+          <td>{{ item.score }}</td><td>{{ item.weight }}</td><td>{{ item.points }}</td>
+          <td class="muted small">{{ item.note }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+
+    <div class="grid cols-2" style="margin-top:.8rem">
+      <div><h3>Supporting evidence</h3>
+        <ul class="list-clean">{% for e in match.evidence %}<li class="small">{{ e }}</li>{% else %}<li class="muted small">None.</li>{% endfor %}</ul></div>
+      <div><h3>Gaps and verification</h3>
+        <ul class="list-clean">{% for m in match.missing %}<li class="small" style="color:var(--warn)">{{ m }}</li>{% else %}<li class="muted small">No mandatory gaps recorded.</li>{% endfor %}</ul></div>
+    </div>
+    {% if match.concerns %}
+      <h3 style="margin-top:.6rem">Concerns before applying</h3>
+      <ul class="list-clean">{% for c in match.concerns %}<li class="small">{{ c }}</li>{% endfor %}</ul>
+    {% endif %}
+  {% else %}
+    <p class="muted">Not analysed yet. Re-run analysis once a candidate projection is available.</p>
+  {% endif %}
+</section>
+
+<div class="grid cols-2" style="margin-top:1rem">
+  <section class="card">
+    <h2>Public recruiter contacts</h2>
+    {% if contacts %}
+    <ul class="list-clean">
+      {% for c in contacts %}
+      <li>
+        {% if c.verification == 'not publicly available' %}
+          <span class="badge warn">NOT PUBLICLY AVAILABLE</span>
+          <div class="muted small">Nothing was guessed. {{ c.notes }}</div>
+        {% else %}
+          <strong>{{ c.email or c.phone or 'contact' }}</strong> <span class="badge">{{ c.verification }}</span>
+          <div class="muted small">{{ c.name or 'name not published' }}{% if c.designation %} · {{ c.designation }}{% endif %}</div>
+          <div class="small">Source: <a href="{{ c.source_url }}" target="_blank" rel="noopener noreferrer">{{ c.source_url }}</a></div>
+          <div class="muted small">Mailbox verification: not performed. Syntax and company-domain checks only.</div>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">No recruiter research recorded for this job yet.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Company facts on file</h2>
+    {% if facts %}
+      <ul class="list-clean">
+      {% for f in facts %}
+        <li><strong>{{ f.field|replace('_',' ')|title }}:</strong> {{ f.value }}
+          <div class="muted small">{{ f.confidence }} · <a href="{{ f.source_url }}" target="_blank" rel="noopener noreferrer">source</a> · {{ f.retrieved_at[:10] }}</div></li>
+      {% endfor %}
+      </ul>
+    {% else %}<p class="muted">No company research stored. Use “Research company”.</p>{% endif %}
+  </section>
+</div>
+
+<section class="card" style="margin-top:1rem">
+  <h2>Application and handoff</h2>
+  {% if application %}
+    <p>Application <a href="/applications/{{ application.id }}">{{ application.id }}</a> — status <span class="badge">{{ application.status }}</span></p>
+    {% if handoff %}
+      <p>Resume handoff: <span class="badge">{{ handoff.status }}</span> — <span class="mono small">{{ handoff.packet_path }}</span></p>
+    {% else %}
+      <form method="post" action="/handoffs/{{ application.id }}/create"><input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="btn" type="submit">Create Resume Harness job packet</button></form>
+    {% endif %}
+    {% if drafts %}
+      <h3 style="margin-top:.7rem">Outreach drafts</h3>
+      <ul class="list-clean">{% for d in drafts %}<li><a href="/outreach/{{ d.id }}">{{ d.subject }}</a> <span class="badge">{{ d.status }}</span></li>{% endfor %}</ul>
+    {% endif %}
+  {% else %}
+    <p class="muted">Shortlist this job to create an application record.</p>
+  {% endif %}
+</section>
+
+<section class="card" style="margin-top:1rem">
+  <h2>Full description (untrusted text)</h2>
+  <pre class="jd">{{ job.description or 'No description stored.' }}</pre>
+</section>
+{% endblock %}

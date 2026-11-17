@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+careerpilot-data/
+*.sqlite3
+*.db-wal
+*.db-shm
+dist/
+build/

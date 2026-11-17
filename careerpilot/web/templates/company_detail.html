@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ profile.company.name }} · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ profile.company.name }}</h1>
+    <div class="sub">{{ profile.company.industry or 'industry unknown' }} · {{ profile.company.domain or 'domain unknown' }}</div></div>
+  <form method="post" action="/companies/{{ profile.company.id }}/research">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn primary" type="submit">Research official pages</button></form>
+</div>
+
+<div class="grid cols-2">
+  <section class="card">
+    <h2>Registry record</h2>
+    <dl class="kv">
+      <dt>Website</dt><dd>{% if profile.company.website %}<a href="{{ profile.company.website }}" target="_blank" rel="noopener noreferrer">{{ profile.company.website }}</a>{% else %}unknown{% endif %}</dd>
+      <dt>Careers page</dt><dd>{% if profile.company.careers_url %}<a href="{{ profile.company.careers_url }}" target="_blank" rel="noopener noreferrer">{{ profile.company.careers_url }}</a>{% else %}unknown{% endif %}</dd>
+      <dt>ATS</dt><dd>{{ profile.company.ats_kind or 'none' }}{% if profile.company.ats_token %} · {{ profile.company.ats_token }}{% endif %}</dd>
+      <dt>Locations</dt><dd>{{ profile.company.locations_json or 'unknown' }}</dd>
+    </dl>
+  </section>
+  <section class="card">
+    <h2>Confirmed facts</h2>
+    {% if profile.facts %}
+      {% for field, facts in profile.facts.items() %}
+        <h3>{{ field|replace('_',' ')|title }}</h3>
+        {% for f in facts %}
+          <p class="small">{{ f.value }}<br>
+            <span class="muted">{{ f.confidence }} · retrieved {{ f.retrieved_at[:10] }} ·
+            <a href="{{ f.source_url }}" target="_blank" rel="noopener noreferrer">source</a></span></p>
+        {% endfor %}
+      {% endfor %}
+    {% else %}<p class="muted">No research stored yet. Facts are never invented.</p>{% endif %}
+  </section>
+</div>
+
+<section class="card" style="margin-top:1rem">
+  <h2>Jobs from this company</h2>
+  {% if jobs %}
+  <ul class="list-clean">
+    {% for j in jobs %}<li><a href="/jobs/{{ j.id }}">{{ j.title }}</a>
+      <span class="muted small"> · {{ j.location or 'location unknown' }} · {{ j.status }}</span></li>{% endfor %}
+  </ul>
+  {% else %}<p class="muted">No jobs stored for this company.</p>{% endif %}
+</section>
+{% endblock %}

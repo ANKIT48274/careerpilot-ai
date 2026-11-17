@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Sign in · CareerPilot AI{% endblock %}
+{% block anonymous %}
+<div class="login-wrap">
+  <form class="card login" method="post" action="/login">
+    <div class="brand big"><span class="logo">CP</span> CareerPilot <span class="ai">AI</span></div>
+    <p class="muted">Local dashboard. Your job data stays on this machine.</p>
+    {% if message %}<div class="alert">{{ message }}</div>{% endif %}
+    <label>Username <input name="username" autocomplete="username" required></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary" type="submit">Sign in</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Recruiters · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Recruiter directory</h1>
+    <div class="sub">Publicly published professional contacts only. No guessing, no personal numbers.</div></div>
+</div>
+
+<section class="card">
+  <h2>Find public contacts for a job</h2>
+  <form method="post" action="/recruiters/research" class="filters">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div><label for="job_id">Job</label>
+      <select id="job_id" name="job_id" required>
+        {% for j in jobs %}<option value="{{ j.id }}">{{ j.company_name }} — {{ j.title }}</option>{% endfor %}
+      </select></div>
+    <div><button class="btn primary" type="submit">Search public sources</button></div>
+  </form>
+  <p class="muted small">Sources checked: the job posting, the official careers/contact page, and stored corporate contact facts.
+    Email syntax and company-domain checks are performed; mailbox verification is not.</p>
+</section>
+
+<section class="card" style="margin-top:1rem">
+  <h2>Contacts</h2>
+  {% if contacts %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Contact</th><th>Designation</th><th>Confidence</th><th>Source</th><th>Retrieved</th></tr></thead>
+    <tbody>
+    {% for c in contacts %}
+    <tr><td>{{ c.email or c.phone or '—' }}<div class="muted small">{{ c.name or '' }}</div></td>
+      <td>{{ c.designation or '—' }}</td>
+      <td><span class="badge {% if c.confidence == 'officially published' %}good{% endif %}">{{ c.confidence }}</span></td>
+      <td><a href="{{ c.source_url }}" target="_blank" rel="noopener noreferrer">link</a></td>
+      <td class="nowrap">{{ c.retrieved_at[:10] }}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% else %}<p class="muted">No public contacts recorded yet.</p>{% endif %}
+</section>
+
+{% if unavailable %}
+<section class="card" style="margin-top:1rem">
+  <h2>Recorded as not publicly available</h2>
+  <ul class="list-clean">
+    {% for c in unavailable %}<li class="small">Job {{ c.job_id }} — <span class="badge warn">NOT PUBLICLY AVAILABLE</span>
+      <span class="muted">Nothing was guessed.</span></li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

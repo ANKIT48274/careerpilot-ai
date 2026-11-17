@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Overview · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Overview</h1>
+    <div class="sub">Real database facts only. Nothing on this page is estimated.</div>
+  </div>
+  <form method="post" action="/jobs/scan" class="btn-row">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn primary" type="submit">Run discovery scan</button>
+  </form>
+</div>
+
+<div class="grid cols-4">
+  <div class="card stat"><div class="n">{{ overview.new_jobs }}</div><div class="l">New jobs (24h)</div></div>
+  <div class="card stat"><div class="n">{{ overview.high_match }}</div><div class="l">High-match jobs</div></div>
+  <div class="card stat"><div class="n">{{ overview.shortlisted }}</div><div class="l">In progress</div></div>
+  <div class="card stat"><div class="n">{{ overview.applied }}</div><div class="l">Applied</div></div>
+  <div class="card stat"><div class="n">{{ overview.interviews }}</div><div class="l">Interviews</div></div>
+  <div class="card stat {% if overview.follow_ups_due %}warn{% endif %}"><div class="n">{{ overview.follow_ups_due }}</div><div class="l">Follow-ups due</div></div>
+  <div class="card stat"><div class="n">{{ overview.resumes_ready }}</div><div class="l">Resumes ready</div></div>
+  <div class="card stat {% if overview.source_errors %}warn{% endif %}"><div class="n">{{ overview.source_errors }}</div><div class="l">Source errors (24h)</div></div>
+</div>
+
+<div class="grid cols-2" style="margin-top:1rem">
+  <section class="card">
+    <h2>Candidate profile projection</h2>
+    {% if profile %}
+      <p><span class="badge good">{{ profile.source }}</span> <span class="mono">{{ profile.revision }}</span></p>
+      <p class="muted small">Minimum evidence only. Contact details are never imported.</p>
+      <dl class="kv">
+        <dt>Skills</dt><dd>{{ profile.skills|length }}</dd>
+        <dt>Certifications</dt><dd>{{ profile.certifications|join(', ') or 'none' }}</dd>
+        <dt>Experience</dt><dd>{{ profile.total_experience_months }} months + {{ profile.internship_months }} internship months</dd>
+        <dt>Projects</dt><dd>{{ profile.projects|map(attribute='title')|join(', ') or 'none' }}</dd>
+      </dl>
+    {% else %}
+      <div class="alert">No candidate projection. {{ profile_status.error or 'Run profile status in the CLI.' }}</div>
+      <p class="muted">Matching stays disabled until the read-only Resume Harness projection is available.</p>
+    {% endif %}
+    <div class="btn-row" style="margin-top:.7rem">
+      <a class="btn small" href="/matches">Best matches</a>
+      <a class="btn small" href="/jobs">Discover jobs</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Best matches</h2>
+    {% if matches %}
+      <ul class="list-clean">
+      {% for m in matches %}
+        <li>
+          <div class="btn-row" style="justify-content:space-between">
+            <a href="/jobs/{{ m.id }}"><strong>{{ m.title }}</strong> <span class="muted">· {{ m.company_name }}</span></a>
+            <span class="score {% if m.score >= 75 %}s1{% elif m.score >= 55 %}s2{% elif m.score >= 35 %}s3{% else %}s4{% endif %}">{{ '%.0f'|format(m.score) }}</span>
+          </div>
+          <div class="muted small">{{ m.location or 'location unknown' }} · {{ m.work_mode or 'mode unknown' }} · {{ m.verdict }}</div>
+          {% if m.missing %}<div class="small" style="color:var(--warn)">{{ m.missing[0] }}</div>{% endif %}
+        </li>
+      {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">No scored matches yet. Run a scan, then analyse jobs.</p>
+      <form method="post" action="/jobs/scan"><input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="btn small" type="submit">Scan sources</button></form>
+    {% endif %}
+  </section>
+</div>
+
+<div class="grid cols-2" style="margin-top:1rem">
+  <section class="card">
+    <h2>Recently discovered</h2>
+    {% if recent %}
+    <ul class="list-clean">
+      {% for j in recent %}
+      <li><a href="/jobs/{{ j.id }}">{{ j.title }}</a> <span class="muted">· {{ j.company_name }}</span>
+        <div class="muted small">{{ j.source_platform }} · {{ j.status }} · {{ j.published_date or 'date unknown' }}</div></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted">No jobs stored yet.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Follow-ups and notifications</h2>
+    {% if followups %}
+      <ul class="list-clean">
+      {% for f in followups %}
+        <li><a href="/applications/{{ f.id }}">{{ f.company }} — {{ f.title }}</a>
+          <div class="muted small">Due {{ f.next_follow_up }}</div></li>
+      {% endfor %}
+      </ul>
+    {% else %}<p class="muted">No follow-ups due.</p>{% endif %}
+    {% if notifications %}
+      <h3 style="margin-top:.8rem">Unread</h3>
+      <ul class="list-clean">
+      {% for n in notifications %}
+        <li>{{ n.title }} <span class="muted small">{{ n.created_at[:16] }}</span></li>
+      {% endfor %}
+      </ul>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card" style="margin-top:1rem">
+  <h2>Application tracker</h2>
+  <div class="grid cols-4">
+    {% for status, count in tracker.counts.items() %}
+      <div class="stat"><div class="n">{{ count }}</div><div class="l">{{ status|replace('_',' ')|title }}</div></div>
+    {% endfor %}
+    {% if not tracker.counts %}<p class="muted">No applications yet. Shortlist a job to begin.</p>{% endif %}
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Automation · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Daily automation</h1>
+    <div class="sub">Scheduled at {{ status.configured_time }} {{ status.timezone }}. Never enabled automatically.</div></div>
+</div>
+
+<div class="grid cols-4">
+  <div class="card stat"><div class="n">{{ 'On' if status.enabled else 'Off' }}</div><div class="l">Scheduler</div></div>
+  <div class="card stat"><div class="n">{{ status.last_success_at and status.last_success_at[:10] or '—' }}</div><div class="l">Last success</div></div>
+  <div class="card stat {% if status.last_error %}warn{% endif %}"><div class="n">{{ status.missed_runs }}</div><div class="l">Missed days</div></div>
+  <div class="card stat"><div class="n">{{ status.next_run[:16] }}</div><div class="l">Next run</div></div>
+</div>
+
+<div class="grid cols-2" style="margin-top:1rem">
+  <section class="card">
+    <h2>Run now</h2>
+    <form method="post" action="/automation/run">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label for="mode">Mode</label>
+      <select id="mode" name="mode">
+        <option value="dry_run">Dry run (fetch and report, store nothing)</option>
+        <option value="live">Live run (store, analyse, research, digest)</option>
+      </select>
+      <label for="limit">Max jobs per source</label><input id="limit" name="limit" type="number" value="100" min="10" max="500">
+      <button class="btn primary" type="submit" style="margin-top:.6rem">Run daily workflow</button>
+    </form>
+    {% if status.last_error %}<div class="alert">Last error: {{ status.last_error }}</div>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>systemd user timer</h2>
+    <p class="small">Installed: {{ 'yes' if status.systemd_unit_installed else 'no' }} ·
+      Active: {{ 'yes' if status.systemd_timer_active else 'no' }}</p>
+    <form method="post" action="/automation/install"><input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">Install unit files (does not enable)</button></form>
+    <form method="post" action="/automation/enable" style="margin-top:.7rem">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label for="confirm">Type ENABLE SCHEDULER after a successful dry run</label>
+      <input id="confirm" name="confirm" required>
+      <button class="btn primary" type="submit" style="margin-top:.4rem">Enable timer</button>
+    </form>
+    <form method="post" action="/automation/disable" style="margin-top:.7rem">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label for="confirm2">Type DISABLE SCHEDULER</label>
+      <input id="confirm2" name="confirm" required>
+      <button class="btn danger" type="submit">Disable timer</button>
+    </form>
+  </section>
+</div>
+
+<section class="card" style="margin-top:1rem">
+  <h2>Scan history</h2>
+  {% if scans %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Started</th><th>Source</th><th>Status</th><th>Seen</th><th>New</th><th>Failed</th><th>Error</th></tr></thead>
+    <tbody>
+    {% for s in scans %}
+    <tr><td class="nowrap">{{ s.started_at[:16] }}</td><td>{{ s.source_id }}</td>
+      <td><span class="badge {% if s.status == 'ok' %}good{% else %}bad{% endif %}">{{ s.status }}</span></td>
+      <td>{{ s.jobs_seen }}</td><td>{{ s.jobs_new }}</td><td>{{ s.jobs_failed }}</td>
+      <td class="small">{{ s.error or '' }}</td></tr>
+    {% endfor %}
+    </tbody></table></div>
+  {% else %}<p class="muted">No scans recorded.</p>{% endif %}
+</section>
+{% endblock %}

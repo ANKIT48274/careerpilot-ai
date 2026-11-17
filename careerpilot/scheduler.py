@@ -1,0 +1,242 @@
+"""Daily automation: locked run, retries, health, systemd user timer helpers."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from .companies import research_for_jobs
+from .db import Database, now_iso
+from .notify import create_notification, desktop_notify
+from .recruiters import discover_for_job
+from .reports import daily_digest
+from .scan import analyze_jobs, scan_jobs
+from .store import get_preference, set_preference
+
+TZ = ZoneInfo("Asia/Kolkata")
+
+
+def _lock_path(settings) -> Path:
+    return Path(settings.data_dir) / "scratch" / "daily.lock"
+
+
+def _acquire_lock(settings, max_minutes: int) -> tuple[bool, str]:
+    path = _lock_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        try:
+            data = json.loads(path.read_text())
+            started = datetime.fromisoformat(data.get("started"))
+            age_min = (datetime.now(tz=started.tzinfo) - started).total_seconds() / 60
+            if age_min < max_minutes:
+                return False, f"another run started {age_min:.1f} minutes ago (pid {data.get('pid')})"
+        except (ValueError, json.JSONDecodeError, TypeError):
+            pass
+        path.unlink(missing_ok=True)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump({"pid": os.getpid(), "started": now_iso()}, fh)
+        return True, "lock acquired"
+    except FileExistsError:
+        return False, "lock exists"
+
+
+def _release_lock(settings) -> None:
+    _lock_path(settings).unlink(missing_ok=True)
+
+
+def run_daily(db: Database, settings, *, dry_run: bool = False, scan_limit: int | None = None) -> dict[str, Any]:
+    started = now_iso()
+    tz_now = datetime.now(TZ)
+    max_minutes = int(settings.get("scheduler.max_run_minutes", 30))
+    if not dry_run:
+        acquired, message = _acquire_lock(settings, max_minutes)
+        if not acquired:
+            return {"status": "skipped", "reason": message, "started_at": started}
+
+    result: dict[str, Any] = {"status": "ok", "started_at": started, "dry_run": dry_run}
+    try:
+        scan = scan_jobs(db, settings, limit_per_source=scan_limit, dry_run=dry_run)
+        result["scan"] = scan
+        if dry_run:
+            result["status"] = "dry_run"
+            return result
+
+        analysis = analyze_jobs(db, settings, limit=200)
+        result["analysis"] = analysis
+
+        # Research a bounded number of companies from the newest high-value jobs.
+        recent = db.query(
+            "SELECT id FROM job WHERE discovered_at >= ? ORDER BY discovered_at DESC LIMIT 10",
+            (started,),
+        )
+        research = research_for_jobs(db, settings, job_ids=[r["id"] for r in recent], limit_companies=3)
+        result["company_research"] = research
+
+        # Public recruiter lookup for the top matches only (bounded, respectful).
+        top = db.query(
+            "SELECT job_id FROM job_match WHERE score >= ? ORDER BY score DESC LIMIT 5",
+            (float(settings.get("matching.recommendation_thresholds.consider", 55)),),
+        )
+        recruiter_results = []
+        for row in top:
+            try:
+                recruiter_results.append(discover_for_job(db, settings, row["job_id"]))
+            except Exception as exc:  # noqa: BLE001
+                recruiter_results.append({"job_id": row["job_id"], "status": "error", "error": str(exc)})
+        result["recruiters"] = recruiter_results
+
+        digest = daily_digest(db, settings, report_date=tz_now.date().isoformat())
+        result["digest"] = {"path": digest["path"], "stats": digest["summary"]["stats"]}
+
+        duration_ms = int((datetime.now(TZ) - tz_now).total_seconds() * 1000)
+        db.execute(
+            "UPDATE scheduler_state SET last_run_at = ?, last_success_at = ?, last_error = NULL, "
+            "last_duration_ms = ?, updated_at = ? WHERE id = 1",
+            (started, now_iso(), duration_ms, now_iso()),
+        )
+        result["duration_ms"] = duration_ms
+        create_notification(db, "scan", "Daily automation completed",
+                            f"{scan['new']} new job(s), {analysis['analyzed']} analysed.", link="/reports")
+        desktop_notify("CareerPilot daily run completed", f"{scan['new']} new jobs")
+        db.audit("scheduler.run", "scheduler", "daily", {"new": scan["new"], "analyzed": analysis["analyzed"]})
+        return result
+    except Exception as exc:  # noqa: BLE001 - record failure so it is visible
+        db.execute(
+            "UPDATE scheduler_state SET last_run_at = ?, last_error = ?, updated_at = ? WHERE id = 1",
+            (started, str(exc)[:500], now_iso()),
+        )
+        create_notification(db, "error", "Daily automation failed", str(exc)[:300], link="/automation")
+        db.audit("scheduler.failed", "scheduler", "daily", {"error": str(exc)[:500]})
+        result.update(status="error", error=str(exc)[:500])
+        return result
+    finally:
+        if not dry_run:
+            _release_lock(settings)
+
+
+def next_run(settings) -> str:
+    time_text = str(settings.get("scheduler.time", "08:30"))
+    try:
+        hour, minute = (int(x) for x in time_text.split(":", 1))
+    except ValueError:
+        hour, minute = 8, 30
+    now = datetime.now(TZ)
+    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if target <= now:
+        target += timedelta(days=1)
+    return target.isoformat(timespec="minutes")
+
+
+def status(db: Database, settings) -> dict[str, Any]:
+    row = db.one("SELECT * FROM scheduler_state WHERE id = 1")
+    state = dict(row) if row else {}
+    units = _unit_paths()
+    last_success = state.get("last_success_at")
+    missed = 0
+    if last_success:
+        try:
+            last_day = datetime.fromisoformat(last_success).date()
+            missed = max(0, (datetime.now(TZ).date() - last_day).days - 1)
+        except ValueError:
+            missed = 0
+    timer_active = False
+    if units["timer"].exists():
+        try:
+            proc = subprocess.run(["systemctl", "--user", "is-active", "careerpilot-daily.timer"],
+                                  capture_output=True, text=True, timeout=5, check=False)
+            timer_active = proc.stdout.strip() == "active"
+        except (OSError, subprocess.TimeoutExpired):
+            timer_active = False
+    return {
+        "enabled": bool(state.get("enabled")),
+        "configured_time": settings.get("scheduler.time", "08:30"),
+        "timezone": settings.get("scheduler.timezone", "Asia/Kolkata"),
+        "next_run": next_run(settings),
+        "last_run_at": state.get("last_run_at"),
+        "last_success_at": last_success,
+        "last_error": state.get("last_error"),
+        "missed_runs": missed,
+        "systemd_unit_installed": units["service"].exists() and units["timer"].exists(),
+        "systemd_timer_active": timer_active,
+        "lock_present": _lock_path(settings).exists(),
+    }
+
+
+def _unit_paths() -> dict[str, Path]:
+    base = Path.home() / ".config" / "systemd" / "user"
+    return {"service": base / "careerpilot-daily.service", "timer": base / "careerpilot-daily.timer"}
+
+
+def render_units(project_root: Path, settings) -> dict[str, str]:
+    python = shutil.which("python3") or "/usr/bin/python3"
+    time_text = str(settings.get("scheduler.time", "08:30"))
+    hour, minute = time_text.split(":") if ":" in time_text else ("8", "30")
+    service = f"""[Unit]
+Description=CareerPilot AI daily job discovery
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory={project_root}
+ExecStart={python} {project_root / 'scripts' / 'careerpilot'} scheduler run
+Environment=CAREERPILOT_DATA_DIR={settings.data_dir}
+TimeoutStartSec={int(settings.get('scheduler.max_run_minutes', 30)) * 60}
+"""
+    timer = f"""[Unit]
+Description=Run CareerPilot AI daily at {time_text} Asia/Kolkata
+
+[Timer]
+OnCalendar=*-*-* {int(hour):02d}:{int(minute):02d}:00
+Persistent=true
+Unit=careerpilot-daily.service
+
+[Install]
+WantedBy=timers.target
+"""
+    return {"service": service, "timer": timer}
+
+
+def install_units(project_root: Path, settings) -> dict[str, str]:
+    units = render_units(project_root, settings)
+    paths = _unit_paths()
+    paths["service"].parent.mkdir(parents=True, exist_ok=True)
+    paths["service"].write_text(units["service"], encoding="utf-8")
+    paths["timer"].write_text(units["timer"], encoding="utf-8")
+    return {"service": str(paths["service"]), "timer": str(paths["timer"])}
+
+
+def enable(project_root: Path, settings, db: Database, *, confirm: str) -> dict[str, Any]:
+    if confirm != "ENABLE SCHEDULER":
+        raise ValueError("Scheduler activation requires confirm='ENABLE SCHEDULER' after a successful dry run.")
+    paths = install_units(project_root, settings)
+    outputs = []
+    for command in (["systemctl", "--user", "daemon-reload"],
+                    ["systemctl", "--user", "enable", "--now", "careerpilot-daily.timer"]):
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=15, check=False)
+        outputs.append({"command": " ".join(command), "code": proc.returncode,
+                        "out": (proc.stdout or proc.stderr).strip()[:300]})
+        if proc.returncode != 0:
+            return {"enabled": False, "units": paths, "outputs": outputs,
+                    "error": "systemctl failed; the timer was not activated."}
+    db.execute("UPDATE scheduler_state SET enabled = 1, updated_at = ? WHERE id = 1", (now_iso(),))
+    set_preference(db, "scheduler", {**get_preference(db, "scheduler"), "enabled": True})
+    db.audit("scheduler.enabled", "scheduler", "daily", {"units": paths})
+    return {"enabled": True, "units": paths, "outputs": outputs}
+
+
+def disable(db: Database, settings, *, confirm: str) -> dict[str, Any]:
+    if confirm != "DISABLE SCHEDULER":
+        raise ValueError("Scheduler deactivation requires confirm='DISABLE SCHEDULER'.")
+    proc = subprocess.run(["systemctl", "--user", "disable", "--now", "careerpilot-daily.timer"],
+                          capture_output=True, text=True, timeout=15, check=False)
+    db.execute("UPDATE scheduler_state SET enabled = 0, updated_at = ? WHERE id = 1", (now_iso(),))
+    set_preference(db, "scheduler", {**get_preference(db, "scheduler"), "enabled": False})
+    db.audit("scheduler.disabled", "scheduler", "daily", {})
+    return {"enabled": False, "code": proc.returncode, "output": (proc.stdout or proc.stderr).strip()[:300]}

@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Skill gaps · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Skill demand and gaps</h1>
+    <div class="sub">Computed from the job records actually stored. Window: {{ data.window_days }} days.</div></div>
+  <form method="post" action="/skills/snapshot"><input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn" type="submit">Save monthly snapshot</button></form>
+</div>
+
+{% if not data.profile.source %}
+<div class="alert">No candidate projection loaded, so gaps cannot be separated from strengths.</div>
+{% endif %}
+
+<div class="grid cols-2">
+  <section class="card">
+    <h2>Most requested</h2>
+    {% if data.demand %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Skill</th><th>Required</th><th>Preferred</th><th>You</th></tr></thead>
+      <tbody>
+      {% for item in data.demand[:20] %}
+      <tr><td>{{ item.skill }}</td><td>{{ item.required }}</td><td>{{ item.preferred }}</td>
+        <td>{% if item.have %}<span class="badge good">verified</span>{% elif item.transferable %}<span class="badge warn">transferable</span>{% else %}<span class="badge bad">gap</span>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody></table></div>
+    {% else %}<p class="muted">No requirement data yet. Scan and analyse jobs first.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Recommended actions</h2>
+    {% if data.recommendations %}
+      <ul class="list-clean">
+      {% for r in data.recommendations %}
+        <li><strong>{{ r.skill }}</strong> <span class="badge">{{ r.type }}</span>
+          <div class="muted small">{{ r.action }}</div></li>
+      {% endfor %}
+      </ul>
+    {% else %}<p class="muted">No actions yet.</p>{% endif %}
+    <p class="muted small" style="margin-top:.8rem">Certifications are recommended only when postings mention them. No purchase is made.</p>
+  </section>
+</div>
+
+<section class="card" style="margin-top:1rem">
+  <h2>Certifications mentioned in postings</h2>
+  {% if data.certifications %}
+  <div class="chips">{% for c in data.certifications %}
+    <span class="chip {% if c.have %}hit{% endif %}">{{ c.certification }} · {{ c.n }}{% if c.have %} · have{% endif %}</span>
+  {% endfor %}</div>
+  {% else %}<p class="muted">No certification requirements extracted.</p>{% endif %}
+</section>
+{% endblock %}

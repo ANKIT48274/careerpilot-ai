@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ heading }}</h1>
+    <div class="sub">Unknown fields stay blank. Salary appears only when publicly published.</div></div>
+  <form method="post" action="/jobs/scan" class="btn-row">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="number" name="limit" value="150" min="10" max="500" style="width:90px" aria-label="Max jobs per source">
+    <button class="btn primary" type="submit">Scan sources</button>
+  </form>
+</div>
+
+{% if filters %}
+<form class="card filters" method="get" action="/jobs">
+  <div><label for="q">Search title/description</label><input id="q" name="q" value="{{ filters.q or '' }}" placeholder="e.g. SOC analyst"></div>
+  <div><label for="location">Location</label><input id="location" name="location" value="{{ filters.location or '' }}" placeholder="Indore / Remote"></div>
+  <div><label for="source">Source</label><select id="source" name="source">
+    <option value="">All sources</option>
+    {% for s in sources %}<option value="{{ s }}" {% if filters.source == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+  </select></div>
+  <div><label for="mode">Work mode</label><select id="mode" name="mode">
+    <option value="">Any</option>
+    {% for m in ['remote','hybrid','onsite'] %}<option value="{{ m }}" {% if filters.mode == m %}selected{% endif %}>{{ m }}</option>{% endfor %}
+  </select></div>
+  <div><label for="status">Status</label><select id="status" name="status">
+    <option value="">Any</option>
+    {% for s in ['new','active','unverified','expired','closed'] %}<option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+  </select></div>
+  <div><label for="order">Sort</label><select id="order" name="order">
+    {% for o in ['match','newest','published','company'] %}<option value="{{ o }}" {% if filters.order == o %}selected{% endif %}>{{ o }}</option>{% endfor %}
+  </select></div>
+  <div><button class="btn" type="submit">Filter</button></div>
+</form>
+{% endif %}
+
+<section class="card" style="margin-top:1rem">
+{% if jobs %}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>Match</th><th>Role</th><th>Location</th><th>Experience</th><th>Source</th><th>Status</th><th></th></tr></thead>
+  <tbody>
+  {% for j in jobs %}
+  <tr>
+    <td class="nowrap">{% if j.match_score is not none %}
+      <span class="score {% if j.match_score >= 75 %}s1{% elif j.match_score >= 55 %}s2{% elif j.match_score >= 35 %}s3{% else %}s4{% endif %}">{{ '%.0f'|format(j.match_score) }}</span>
+      {% else %}<span class="muted">—</span>{% endif %}</td>
+    <td><a href="/jobs/{{ j.id }}">{{ j.title }}</a><div class="muted small">{{ j.company_name }}{% if j.saved %} · <span class="badge">saved</span>{% endif %}</div></td>
+    <td>{{ j.location or '—' }}<div class="muted small">{{ j.work_mode or 'mode unknown' }}</div></td>
+    <td class="nowrap">{% if j.exp_min is not none %}{{ j.exp_min|round(0)|int }}–{{ j.exp_max|round(0)|int if j.exp_max is not none else '' }}{% else %}not published{% endif %}</td>
+    <td><span class="badge">{{ j.source_platform }}</span></td>
+    <td><span class="badge {% if j.status == 'active' %}good{% elif j.status in ['expired','closed'] %}bad{% endif %}">{{ j.status }}</span></td>
+    <td class="nowrap"><a class="btn small" href="/jobs/{{ j.id }}">Open</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p class="muted">No jobs match these filters. Run a scan or widen the filter.</p>
+{% endif %}
+</section>
+{% endblock %}

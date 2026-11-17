@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}CareerPilot AI{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{% if user %}
+<header class="topbar">
+  <a class="brand" href="/"><span class="logo">CP</span> CareerPilot <span class="ai">AI</span></a>
+  <div class="top-actions">
+    <span class="user">{{ user }}</span>
+    <form method="post" action="/logout" class="inline">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn ghost small" type="submit">Sign out</button>
+    </form>
+  </div>
+</header>
+<div class="shell">
+  <nav class="sidebar" aria-label="Main navigation">
+    {% set items = [
+      ('/', 'Overview'), ('/jobs', 'Discover jobs'), ('/matches', 'Best matches'), ('/saved', 'Saved jobs'),
+      ('/companies', 'Companies'), ('/recruiters', 'Recruiters'), ('/applications', 'Applications'),
+      ('/handoffs', 'Resume handoff'), ('/outreach', 'Outreach'), ('/interviews', 'Interviews'),
+      ('/skills', 'Skill gaps'), ('/reports', 'Reports'), ('/automation', 'Automation'), ('/data', 'Data')
+    ] %}
+    {% set path = request.url.path %}
+    {% for href, label in items %}
+      <a href="{{ href }}" class="{% if path == href or (href != '/' and path.startswith(href)) %}active{% endif %}">{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <main class="content">
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% else %}
+  {% block anonymous %}{% endblock %}
+{% endif %}
+</body>
+</html>

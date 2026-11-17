@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Data · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Data and backup</h1>
+    <div class="sub">Private data directory: <span class="mono">{{ data_dir }}</span> · schema v{{ schema }}</div></div>
+  <div class="btn-row">
+    <form method="post" action="/data/backup"><input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn primary" type="submit">Create verified backup</button></form>
+    <form method="post" action="/data/export"><input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">Export JSON</button></form>
+  </div>
+</div>
+
+<div class="grid cols-4">
+  {% for table, count in counts.items() %}
+  <div class="card stat"><div class="n">{{ count }}</div><div class="l">{{ table|replace('_',' ') }}</div></div>
+  {% endfor %}
+</div>
+
+<section class="card" style="margin-top:1rem">
+  <h2>Backups</h2>
+  {% if backups %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>File</th><th>Size</th><th>Created</th></tr></thead>
+    <tbody>
+    {% for b in backups %}<tr><td class="mono small">{{ b.name }}</td><td>{{ (b.size / 1024)|round(1) }} KB</td>
+      <td class="nowrap">{{ b.mtime }}</td></tr>{% endfor %}
+    </tbody></table></div>
+  <p class="muted small">Restore is CLI-only and requires the exact confirmation phrase: <span class="mono">careerpilot backup restore &lt;path&gt; --confirm RESTORE</span></p>
+  {% else %}<p class="muted">No backups yet.</p>{% endif %}
+</section>
+
+<section class="card" style="margin-top:1rem">
+  <h2>Data controls</h2>
+  <p class="small">Export copies all tables to a private JSON file. Deletion is available only through the CLI with
+    the exact phrase, and it creates a safety backup first.</p>
+  <p class="muted small">CareerPilot never reads Resume Harness private files and never stores your contact details.</p>
+</section>
+{% endblock %}

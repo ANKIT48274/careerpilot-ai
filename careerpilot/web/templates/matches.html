@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Best matches · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Best matches</h1><div class="sub">{{ disclaimer }}</div></div>
+  <form method="post" action="/jobs/scan"><input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn" type="submit">Scan and refresh</button></form>
+</div>
+{% if matches %}
+<div class="grid cols-2">
+  {% for m in matches %}
+  <article class="card">
+    <div class="btn-row" style="justify-content:space-between">
+      <div><a href="/jobs/{{ m.id }}"><strong>{{ m.title }}</strong></a>
+        <div class="muted small">{{ m.company_name }} · {{ m.location or 'location unknown' }} · {{ m.work_mode or 'mode unknown' }}</div></div>
+      <span class="score {% if m.score >= 75 %}s1{% elif m.score >= 55 %}s2{% elif m.score >= 35 %}s3{% else %}s4{% endif %}">{{ '%.1f'|format(m.score) }}</span>
+    </div>
+    <p class="small">{{ m.recommendation }}</p>
+    {% if m.missing %}
+      <div class="chips">{% for gap in m.missing[:4] %}<span class="chip miss">{{ gap|replace('Missing mandatory skill: ','')|replace('Missing preferred skill: ','') }}</span>{% endfor %}</div>
+    {% endif %}
+    <div class="btn-row">
+      <a class="btn small primary" href="/jobs/{{ m.id }}">Review</a>
+      {% if m.application_url %}<a class="btn small" href="{{ m.application_url }}" target="_blank" rel="noopener noreferrer">Official apply</a>{% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</div>
+{% else %}
+<section class="card"><p class="muted">No matches above the consideration threshold yet.</p>
+<p class="small">Run <span class="mono">careerpilot jobs scan</span> then <span class="mono">careerpilot jobs analyze</span>, or use the buttons above.</p></section>
+{% endif %}
+{% endblock %}

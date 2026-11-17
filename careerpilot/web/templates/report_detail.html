@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Report {{ report.report_date }} · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Daily digest — {{ report.report_date }}</h1>
+    <div class="sub">{{ report.path }}</div></div>
+  <a class="btn" href="/reports">All reports</a>
+</div>
+<section class="card"><pre class="md">{{ markdown }}</pre></section>
+{% endblock %}

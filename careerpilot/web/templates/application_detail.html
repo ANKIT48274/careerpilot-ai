@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}{{ application.company }} · Application{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>{{ application.title }}</h1>
+    <div class="sub">{{ application.company }} · <span class="badge">{{ application.status }}</span>
+      {% if application.match_score is not none %}· match {{ '%.0f'|format(application.match_score) }}{% endif %}</div></div>
+  <div class="btn-row">
+    <a class="btn" href="/jobs/{{ application.job_id }}">View job</a>
+    {% if application.job_url %}<a class="btn" href="{{ application.job_url }}" target="_blank" rel="noopener noreferrer">Official application</a>{% endif %}
+    <form method="post" action="/interviews/{{ application.id }}/prep"><input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">Interview prep</button></form>
+  </div>
+</div>
+
+<div class="grid cols-2">
+  <section class="card">
+    <h2>Status</h2>
+    <p class="muted small">Forward-only transitions. APPLIED requires a reliable confirmation string.</p>
+    <form method="post" action="/applications/{{ application.id }}/status">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label for="status">Move to</label>
+      <select id="status" name="status">
+        {% for s in allowed %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+        {% for s in ['REJECTED','WITHDRAWN','CLOSED'] %}{% if application.status != s %}<option value="{{ s }}">{{ s }}</option>{% endif %}{% endfor %}
+      </select>
+      <label for="confirmation">Submission confirmation (required for APPLIED)</label>
+      <input id="confirmation" name="confirmation" placeholder="e.g. portal confirmation ID or email acknowledgement">
+      <label for="note">Note</label><input id="note" name="note">
+      <button class="btn primary" type="submit" style="margin-top:.6rem">Update status</button>
+    </form>
+    <hr style="border-color:var(--line);margin:1rem 0">
+    <form method="post" action="/applications/{{ application.id }}/followup">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label for="date">Next follow-up</label>
+      <input id="date" name="date" type="date" value="{{ application.next_follow_up or today }}">
+      <button class="btn" type="submit" style="margin-top:.6rem">Schedule</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Resume handoff</h2>
+    {% if handoff %}
+      <p>Status: <span class="badge">{{ handoff.status }}</span></p>
+      <p class="small mono">{{ handoff.packet_path }}</p>
+      <p class="small">Reference: {{ handoff.rh_output_ref or 'not attached' }}</p>
+      <details><summary>Handoff instructions</summary><pre class="md">{{ handoff.instructions }}</pre></details>
+      <form method="post" action="/handoffs/{{ handoff.id }}/attach" style="margin-top:.6rem">
+        <input type="hidden" name="_csrf" value="{{ csrf }}">
+        <label for="ref">Attach resume reference (exported file path)</label>
+        <input id="ref" name="ref" placeholder="/path/to/resume.pdf">
+        <button class="btn" type="submit" style="margin-top:.5rem">Attach reference</button>
+      </form>
+    {% else %}
+      <p class="muted">No job packet yet. CareerPilot prepares the packet; Resume Harness writes and validates the resume.</p>
+      <form method="post" action="/handoffs/{{ application.id }}/create"><input type="hidden" name="_csrf" value="{{ csrf }}">
+        <button class="btn primary" type="submit">Create job packet</button></form>
+    {% endif %}
+  </section>
+</div>
+
+<div class="grid cols-2" style="margin-top:1rem">
+  <section class="card">
+    <h2>Outreach drafts</h2>
+    <form method="post" action="/outreach/draft" class="filters">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <input type="hidden" name="application_id" value="{{ application.id }}">
+      <div><label for="kind">Draft type</label>
+        <select id="kind" name="kind">
+          <option value="application_email">Application email</option>
+          <option value="hr_intro">HR introduction</option>
+          <option value="referral_request">Referral request</option>
+          <option value="follow_up">Follow-up</option>
+          <option value="interview_confirmation">Interview confirmation</option>
+          <option value="availability">Availability</option>
+          <option value="thank_you">Thank-you</option>
+          <option value="linkedin_note">LinkedIn note (text)</option>
+        </select></div>
+      <div><label for="email">Recipient (optional)</label><input id="email" name="email" placeholder="public contact email"></div>
+      <div><button class="btn" type="submit">Create draft</button></div>
+    </form>
+    {% if drafts %}
+      <ul class="list-clean">{% for d in drafts %}<li><a href="/outreach/{{ d.id }}">{{ d.subject }}</a> <span class="badge">{{ d.status }}</span></li>{% endfor %}</ul>
+    {% else %}<p class="muted small">No drafts yet.</p>{% endif %}
+  </section>
+
+  <section class="card">
+    <h2>History</h2>
+    <ul class="timeline">
+      {% for e in events %}
+      <li><div class="t">{{ e.at[:16] }} · {{ e.kind }}</div><div class="small">{{ e.note or '' }}</div></li>
+      {% else %}<li class="muted">No history.</li>{% endfor %}
+    </ul>
+    <form method="post" action="/applications/{{ application.id }}/note" style="margin-top:.6rem">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label for="note2">Add note</label><input id="note2" name="note">
+      <button class="btn small" type="submit" style="margin-top:.4rem">Save note</button>
+    </form>
+  </section>
+</div>
+
+{% if interviews %}
+<section class="card" style="margin-top:1rem">
+  <h2>Interview preparation sets</h2>
+  <ul class="list-clean">{% for i in interviews %}<li>{{ i.round }} · {{ i.status }} · {{ i.created_at[:16] }}
+    <a class="btn small" href="/interviews#{{ i.id }}">View</a></li>{% endfor %}</ul>
+</section>
+{% endif %}
+{% endblock %}
