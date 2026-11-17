@@ -70,6 +70,151 @@ def candidate_preferences(db: Database) -> dict[str, Any]:
     return prefs
 
 
+WORK_MODES = ("onsite", "hybrid", "remote")
+
+
+def _text_list(values: Any, *, split_commas: bool = True) -> list[str]:
+    """Accept a list or a newline-separated string and return clean unique strings."""
+    if values is None:
+        return []
+    if isinstance(values, str):
+        parts: list[str] = []
+        for line in values.replace("\r", "\n").split("\n"):
+            parts.extend(line.split(",") if split_commas else [line])
+        values = parts
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        text = " ".join(str(raw).split())
+        if not text:
+            continue
+        key = text.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(text)
+    return cleaned
+
+
+def _as_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().casefold() in {"1", "true", "on", "yes"}
+
+
+def parse_location_label(label: str, priority: int | None = None) -> dict[str, Any]:
+    """Turn a free-text location label into the stored location shape.
+
+    Nothing is inferred beyond what the label says: an unknown country stays
+    null rather than being assumed to be India.
+    """
+    text = " ".join(str(label).split())
+    lower = text.casefold()
+    record: dict[str, Any] = {"label": text}
+    if "remote" in lower:
+        record.update({"city": None, "region": None, "country": None, "remote": True})
+    elif lower.startswith("anywhere"):
+        record.update({"city": None, "region": None, "remote": False,
+                       "country": "India" if "india" in lower else None})
+    else:
+        parts = [p.strip() for p in text.split(",") if p.strip()]
+        city = parts[0] if parts else None
+        region = None
+        country = None
+        if len(parts) >= 3:
+            region, country = parts[1], parts[2]
+        elif len(parts) == 2:
+            if parts[1].casefold() in {"india", "in"}:
+                country = parts[1]
+            else:
+                region = parts[1]
+        record.update({"city": city, "region": region, "country": country, "remote": False})
+    if priority is not None:
+        record["priority"] = priority
+    return record
+
+
+def normalise_locations(labels: Any, existing: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    """Rebuild the location list, preserving stored details for unchanged labels."""
+    known = {}
+    for item in existing or []:
+        if isinstance(item, dict) and item.get("label"):
+            known[str(item["label"]).casefold()] = dict(item)
+    if isinstance(labels, (list, tuple)):
+        labels = [item.get("label") if isinstance(item, dict) else item for item in labels]
+    result: list[dict[str, Any]] = []
+    for index, label in enumerate(_text_list(labels, split_commas=False), start=1):
+        record = dict(known.get(label.casefold()) or parse_location_label(label))
+        record["label"] = label
+        record["priority"] = index
+        result.append(record)
+    return result
+
+
+def save_search_preferences(db: Database, payload: dict[str, Any], *,
+                            actor: str = "dashboard") -> dict[str, Any]:
+    """Validate and persist candidate search preferences.
+
+    These are search settings, never candidate qualifications. Invalid input
+    raises ValueError with a message safe to show in the dashboard or CLI.
+    """
+    current = candidate_preferences(db)
+
+    locations = normalise_locations(payload.get("locations", current.get("locations", [])),
+                                    current.get("locations", []))
+    if not locations:
+        raise ValueError("At least one search location is required.")
+
+    roles = _text_list(payload.get("roles", current.get("roles", [])))
+    if not roles:
+        raise ValueError("At least one target role is required.")
+
+    modes = [m.casefold() for m in _text_list(
+        payload.get("work_modes", current.get("work_modes", list(WORK_MODES))))]
+    unknown = [m for m in modes if m not in WORK_MODES]
+    if unknown:
+        raise ValueError(f"Unknown work mode(s): {', '.join(unknown)}. Allowed: {', '.join(WORK_MODES)}.")
+    if not modes:
+        raise ValueError("Select at least one work mode.")
+
+    experience = dict(current.get("experience") or {})
+    incoming = payload.get("experience")
+    if isinstance(incoming, dict):
+        experience.update(incoming)
+    experience["primary_labels"] = [label.casefold() for label in
+                                    _text_list(experience.get("primary_labels") or [])]
+    for key, default in (("primary_max_years", 1), ("secondary_min_years", 1),
+                         ("secondary_max_years", 3)):
+        try:
+            years = int(experience.get(key, default))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{key.replace('_', ' ')} must be a whole number.") from exc
+        if not 0 <= years <= 50:
+            raise ValueError(f"{key.replace('_', ' ')} must be between 0 and 50.")
+        experience[key] = years
+    if experience["secondary_min_years"] > experience["secondary_max_years"]:
+        raise ValueError("Secondary experience minimum cannot exceed its maximum.")
+    experience["include_secondary"] = _as_bool(experience.get("include_secondary", True))
+
+    try:
+        freshness = int(payload.get("freshness_days", current.get("freshness_days", 60)))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Posted-date window must be a whole number of days.") from exc
+    if not 1 <= freshness <= 365:
+        raise ValueError("Posted-date window must be between 1 and 365 days.")
+
+    updated = {
+        "locations": locations,
+        "roles": roles,
+        "work_modes": modes,
+        "experience": experience,
+        "salary": dict(current.get("salary") or {"min": None, "max": None}),
+        "freshness_days": freshness,
+    }
+    set_preference(db, "search", updated, actor=actor)
+    return updated
+
+
 # ------------------------------------------------------------------- sources
 def seed_sources(db: Database, settings) -> None:
     for src in settings.sources.get("sources", []) or []:
@@ -89,6 +234,66 @@ def seed_sources(db: Database, settings) -> None:
 
 def enabled_sources(db: Database) -> list[dict[str, Any]]:
     return [dict(r) for r in db.query("SELECT * FROM job_source WHERE enabled = 1 ORDER BY id")]
+
+
+def list_feeds(db: Database) -> list[dict[str, Any]]:
+    """Candidate-supplied alert feeds (RSS/Atom). URLs are private data.
+
+    The seeded ``feeds`` row is a source placeholder, not a feed, so only rows
+    that actually carry a URL are returned.
+    """
+    feeds = []
+    for row in db.query("SELECT * FROM job_source WHERE kind = 'feed' ORDER BY created_at, id"):
+        data = dict(row)
+        try:
+            config = json.loads(data.get("config_json") or "{}")
+        except json.JSONDecodeError:
+            config = {}
+        url = (config.get("url") or "").strip()
+        if not url:
+            continue
+        data["url"] = url
+        data["enabled"] = bool(data.get("enabled"))
+        feeds.append(data)
+    return feeds
+
+
+def add_feed(db: Database, name: str, url: str) -> dict[str, Any]:
+    name = (name or "").strip()
+    url = (url or "").strip()
+    if not name:
+        raise ValueError("A feed name is required.")
+    if not url.lower().startswith(("http://", "https://")):
+        raise ValueError("A feed URL must start with http:// or https://.")
+    for existing in list_feeds(db):
+        if existing["url"] == url:
+            raise ValueError(f"This feed is already registered as {existing['id']}.")
+    feed_id = new_id("feed")
+    db.execute(
+        "INSERT INTO job_source(id, kind, name, enabled, config_json, health_status, created_at) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (feed_id, "feed", name, 1, json.dumps({"url": url}, ensure_ascii=False), "unknown", now_iso()),
+    )
+    db.audit("feed.added", "job_source", feed_id, {"name": name})
+    return {"id": feed_id, "name": name, "url": url, "enabled": True}
+
+
+def set_feed_enabled(db: Database, feed_id: str, enabled: bool) -> dict[str, Any]:
+    row = db.one("SELECT id FROM job_source WHERE id = ? AND kind = 'feed'", (feed_id,))
+    if not row:
+        raise ValueError(f"feed not found: {feed_id}")
+    db.execute("UPDATE job_source SET enabled = ? WHERE id = ?", (1 if enabled else 0, feed_id))
+    db.audit("feed.updated", "job_source", feed_id, {"enabled": bool(enabled)})
+    return {"id": feed_id, "enabled": bool(enabled)}
+
+
+def remove_feed(db: Database, feed_id: str) -> dict[str, Any]:
+    row = db.one("SELECT id FROM job_source WHERE id = ? AND kind = 'feed'", (feed_id,))
+    if not row:
+        raise ValueError(f"feed not found: {feed_id}")
+    db.execute("DELETE FROM job_source WHERE id = ?", (feed_id,))
+    db.audit("feed.removed", "job_source", feed_id, {})
+    return {"id": feed_id, "removed": True}
 
 
 # ----------------------------------------------------------------- companies
@@ -260,6 +465,11 @@ def search_jobs(
     source: str | None = None,
     status: str | None = None,
     work_mode: str | None = None,
+    employment_type: str | None = None,
+    posted_since: str | None = None,
+    skill: str | None = None,
+    skills: list[str] | None = None,
+    skill_mode: str = "any",
     role: str | None = None,
     min_score: float | None = None,
     saved: bool | None = None,
@@ -294,6 +504,26 @@ def search_jobs(
     if work_mode:
         clauses.append("j.work_mode = ?")
         params.append(work_mode)
+    if employment_type:
+        clauses.append("j.employment_type LIKE ?")
+        params.append(f"%{employment_type}%")
+    if posted_since:
+        clauses.append("j.published_date IS NOT NULL AND j.published_date >= ?")
+        params.append(posted_since)
+    wanted = [s.strip() for s in (skills or []) if s and s.strip()]
+    if skill and skill.strip():
+        wanted.insert(0, skill.strip())
+    if wanted:
+        if skill_mode not in ("any", "all"):
+            raise ValueError("skill_mode must be 'any' or 'all'")
+        expressions = []
+        for term in wanted:
+            expressions.append(
+                "EXISTS (SELECT 1 FROM job_requirement r WHERE r.job_id = j.id AND r.skill LIKE ?)"
+            )
+            params.append(f"%{term}%")
+        joiner = " AND " if skill_mode == "all" else " OR "
+        clauses.append("(" + joiner.join(expressions) + ")")
     if role:
         clauses.append("j.title LIKE ?")
         params.append(f"%{role}%")

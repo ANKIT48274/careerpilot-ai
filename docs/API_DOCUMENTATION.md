@@ -25,6 +25,11 @@ python3 scripts/careerpilot --json status
 | --- | --- |
 | `careerpilot sources list` | Show configured sources and health |
 | `careerpilot sources test [--kind KIND]` | Live connector test (bounded) |
+| `careerpilot sources feed add --name NAME --url URL` | Register an alert feed |
+| `careerpilot sources feed list [--json]` | Registered feeds with health |
+| `careerpilot sources feed test FEED_ID [--limit N]` | Fetch sample entries |
+| `careerpilot sources feed scan FEED_ID [--limit N] [--dry-run]` | Scan one feed |
+| `careerpilot sources feed enable\|disable\|remove FEED_ID` | Manage a feed |
 
 ### Jobs
 
@@ -32,7 +37,7 @@ python3 scripts/careerpilot --json status
 | --- | --- |
 | `careerpilot jobs scan [--limit N] [--dry-run]` | Discover postings |
 | `careerpilot jobs analyze [--limit N] [--force] [--refresh-profile]` | Score stored jobs |
-| `careerpilot jobs list [--status] [--company] [--location] [--source] [--text] [--limit] [--order] [--min-score]` | List jobs |
+| `careerpilot jobs list [--status] [--company] [--location] [--source] [--text] [--limit] [--order] [--min-score] [--mode] [--employment-type] [--posted-since YYYY-MM-DD] [--posted-within-days N] [--skill SKILL ...] [--skill-mode any\|all] [--role]` | List jobs with advanced filters |
 | `careerpilot jobs search QUERY [--limit N]` | Search titles/descriptions |
 | `careerpilot jobs show JOB_ID` | Full record, requirements, matches |
 | `careerpilot jobs shortlist JOB_ID [--notes TEXT]` | Flag and create an application |
@@ -60,6 +65,9 @@ python3 scripts/careerpilot --json status
 | `careerpilot applications followup APP_ID YYYY-MM-DD [--note]` | Schedule follow-up |
 | `careerpilot applications kanban` | Column counts |
 | `careerpilot applications stats [--days N]` | Counts, rejection gaps, follow-ups |
+| `careerpilot applications prepare APP_ID` | Build checklist, questions, document gaps |
+| `careerpilot applications prep APP_ID` | Print existing preparation |
+| `careerpilot applications reviewed APP_ID --confirm REVIEWED` | Record human review |
 
 Allowed statuses: `DISCOVERED`, `ANALYZED`, `SHORTLISTED`, `RESUME_REQUESTED`,
 `RESUME_READY`, `APPLICATION_READY`, `USER_APPROVED`, `APPLIED`, `FOLLOW_UP`,
@@ -94,6 +102,13 @@ error; terminal statuses are always allowed.
 
 Kinds: `application_email`, `hr_intro`, `referral_request`, `follow_up`,
 `interview_confirmation`, `availability`, `thank_you`, `linkedin_note`.
+
+### Preferences
+
+| Command | Purpose |
+| --- | --- |
+| `careerpilot preferences show [--json]` | Print locations, roles, modes, experience, freshness |
+| `careerpilot preferences edit --file prefs.json` | Merge and validate a JSON preference patch |
 
 ### Interviews, skills, reports, profile
 
@@ -137,7 +152,9 @@ the `_csrf` form field. Bind to `127.0.0.1` only.
 | POST | `/login` | Sign in (rate-limited) |
 | POST | `/logout` | Sign out (CSRF) |
 | GET | `/` | Overview |
-| GET | `/jobs` | Job list with filters |
+| GET | `/jobs` | Job list with filters (employment type, posted window, skills, mode) |
+| GET | `/feeds` | Alert feed management |
+| GET | `/settings` | Search preference editor |
 | GET | `/matches` | Best matches |
 | GET | `/saved` | Saved jobs |
 | GET | `/jobs/{job_id}` | Job detail |
@@ -163,6 +180,9 @@ the `_csrf` form field. Bind to `127.0.0.1` only.
 | `/companies/{id}/research` | Company research |
 | `/recruiters/research` | Recruiter research |
 | `/applications/{id}/status`, `/note`, `/followup` | Tracker updates |
+| `/applications/{id}/prepare`, `/applications/{id}/reviewed` | Preparation and review acknowledgement |
+| `/feeds/add`, `/feeds/{id}/test\|scan\|enable\|disable\|remove` | Alert feed actions |
+| `/settings` | Save validated search preferences |
 | `/handoffs/{app_id}/create`, `/handoffs/{id}/attach` | Resume handoff |
 | `/outreach/draft`, `/outreach/{id}/edit`, `/approve`, `/export`, `/sent`, `/reply` | Draft workflow |
 | `/interviews/{app_id}/prep`, `/interviews/{id}/evaluate` | Interview workflow |

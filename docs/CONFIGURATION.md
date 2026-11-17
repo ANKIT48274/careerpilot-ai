@@ -142,6 +142,39 @@ password:
 sed -n 's/^CAREERPILOT_DASHBOARD_PASSWORD=//p' .env
 ```
 
+## Editing search preferences
+
+Preferences live in the database, not in YAML. Two supported paths:
+
+- **Dashboard:** `/settings` edits locations, target roles, work modes, the
+  experience band and the posted-date window. Input is validated before it is
+  saved; invalid values are rejected with a message and nothing is written.
+- **CLI:** `careerpilot preferences show` prints the current record (add `--json`
+  for machine output). `careerpilot preferences edit --file prefs.json` merges a
+  JSON object; accepted keys are `locations` (list of labels or newline text),
+  `roles`, `work_modes` (`onsite`, `hybrid`, `remote`), `experience`
+  (`primary_labels`, `primary_max_years`, `secondary_min_years`,
+  `secondary_max_years`, `include_secondary`) and `freshness_days` (1–365).
+
+These are search settings, never candidate qualifications. A location label is
+parsed into `city` / `region` / `country` only from what the label says; an
+unrecognised country stays empty instead of being assumed to be India.
+
+## Alert feeds
+
+Candidate-supplied RSS/Atom job alerts are stored as `job_source` rows of kind
+`feed` with the URL inside `config_json`. The URL is private data.
+
+- Dashboard: `/feeds` — add, test, scan, enable, disable and remove.
+- CLI: `careerpilot sources feed add|list|test|scan|enable|disable|remove`.
+
+Only public `http(s)` URLs are accepted; private network addresses and
+credential-bearing URLs are rejected. `test` fetches a few entries and updates
+health; `scan` runs the normal normalise/dedupe/store path for that feed alone.
+The seeded `feeds` source row is a placeholder with no URL and is not treated as
+a registered feed. CareerPilot never logs in to a job platform or bypasses a
+CAPTCHA to obtain a feed.
+
 ## Preference precedence
 
 1. Values stored in the database `preference` table (dashboard/CLI changes).

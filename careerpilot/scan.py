@@ -335,6 +335,96 @@ def analyze_jobs(db: Database, settings, *, limit: int = 100, force: bool = Fals
     return {"analyzed": analyzed, "errors": errors, "profile": status, "revision": evidence.revision}
 
 
+def _update_feed_health(db: Database, feed_id: str, ok: bool, error: str | None = None) -> None:
+    db.execute(
+        "UPDATE job_source SET health_status = ?, last_checked_at = ?, "
+        "last_ok_at = CASE WHEN ? THEN ? ELSE last_ok_at END, last_error = ? WHERE id = ?",
+        ("healthy" if ok else "error", now_iso(), 1 if ok else 0, now_iso(),
+         None if ok else (error or "")[:300], feed_id),
+    )
+
+
+def _feed_target(db: Database, feed_id: str) -> tuple[dict[str, Any], str]:
+    feed = db.one("SELECT * FROM job_source WHERE id = ? AND kind = 'feed'", (feed_id,))
+    if not feed:
+        raise ValueError(f"feed not found: {feed_id}")
+    row = dict(feed)
+    try:
+        config = json.loads(row.get("config_json") or "{}")
+    except json.JSONDecodeError:
+        config = {}
+    url = (config.get("url") or "").strip()
+    if not url:
+        raise ValueError(f"feed {feed_id} has no URL")
+    return row, url
+
+
+def test_feed(db: Database, settings, feed_id: str, *, limit: int = 3) -> dict[str, Any]:
+    """Fetch a few entries from one registered alert feed. Read-only."""
+    row, url = _feed_target(db, feed_id)
+    client = PublicHTTPClient()
+    connector = get_connector("feed", client=client)
+    try:
+        jobs = connector.fetch_feed(url, row.get("name") or "", limit=limit)
+        result = {
+            "ok": True, "feed_id": feed_id, "name": row.get("name"), "entries": len(jobs),
+            "sample": [{"title": j.title, "company": j.company_name} for j in jobs[:limit]],
+        }
+        _update_feed_health(db, feed_id, True)
+    except Exception as exc:  # noqa: BLE001
+        message = str(exc)[:300]
+        result = {"ok": False, "feed_id": feed_id, "name": row.get("name"), "entries": 0,
+                  "error": message}
+        _update_feed_health(db, feed_id, False, message)
+    finally:
+        connector.close()
+        client.close()
+    return result
+
+
+def scan_feed(db: Database, settings, feed_id: str, *, limit: int = 150,
+              dry_run: bool = False) -> dict[str, Any]:
+    """Scan a single alert feed through the normal normalise/dedupe/store path."""
+    row, url = _feed_target(db, feed_id)
+    prefs = candidate_preferences(db)
+    source_id = f"feed:{feed_id}"
+    started = now_iso()
+    t0 = time.monotonic()
+    client = PublicHTTPClient()
+    connector = get_connector("feed", client=client)
+    summary: dict[str, Any] = {"source": source_id, "seen": 0, "new": 0, "duplicates": 0,
+                               "filtered": 0, "status": "ok", "dry_run": dry_run}
+    try:
+        raw_jobs = _retry(settings, connector.fetch_feed, url, row.get("name") or "", limit=limit)
+        summary["seen"] = len(raw_jobs)
+        if not dry_run:
+            for raw in raw_jobs:
+                normalized = normalize_job(raw, preferences=prefs)
+                if _exceeds_experience(normalized, prefs) or _outside_location_scope(normalized):
+                    summary["filtered"] += 1
+                    continue
+                normalized.company_id = ensure_company(db, normalized.company_name)
+                outcome = store_job(db, normalized)
+                save_requirements(db, outcome["job_id"],
+                                  extract_requirements(normalized.description, normalized.title))
+                summary["new" if outcome["action"] == "new" else "duplicates"] += 1
+        duration = int((time.monotonic() - t0) * 1000)
+        summary["duration_ms"] = duration
+        if not dry_run:
+            _record_scan(db, source_id, started, "ok", seen=summary["seen"],
+                         new=summary["new"], duration_ms=duration)
+        _update_feed_health(db, feed_id, True)
+    except Exception as exc:  # noqa: BLE001
+        summary.update({"status": "error", "error": str(exc)[:300]})
+        if not dry_run:
+            _record_scan(db, source_id, started, "error", failed=1, error=str(exc)[:300])
+        _update_feed_health(db, feed_id, False, str(exc))
+    finally:
+        connector.close()
+        client.close()
+    return summary
+
+
 def test_sources(db: Database, settings, *, kind: str | None = None) -> list[dict[str, Any]]:
     seed_companies(db, settings)
     seed_sources(db, settings)

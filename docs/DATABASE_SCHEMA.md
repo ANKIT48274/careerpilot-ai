@@ -4,7 +4,7 @@ SQLite database at `$CAREERPILOT_DATA_DIR/careerpilot.db`. All access goes
 through parameterised `sqlite3` calls. Foreign keys are enabled and every
 connection uses a busy timeout.
 
-Schema version: **2**. Migrations are recorded in `schema_migrations` and applied
+Schema version: **3**. Migrations are recorded in `schema_migrations` and applied
 idempotently by `Database.initialize()`.
 
 ## Entity relationships
@@ -17,6 +17,7 @@ job     1─* job_requirement
 job     1─* job_match
 job     1─1 application
 application 1─* application_event
+application 1─1 application_prep
 application 1─* resume_handoff
 application 1─* outreach_draft
 application 1─* communication_log
@@ -117,6 +118,14 @@ One per job (`job_id` unique).
 
 Append-only history: `application_id`, `at`, `kind`, `note`.
 
+### `application_prep`
+
+One per application (`application_id` unique, v3). `id`, `status`
+(`prepared` / `reviewed`), `checklist_json`, `questions_json`,
+`missing_documents_json`, `notes`, `prepared_at`, `reviewed_at`. It stores
+preparation only — no submitted application, attachment bytes or contact data.
+Regenerating overwrites the same row and resets the review state.
+
 ### `resume_handoff`
 
 `id`, `application_id`, `method`, `packet_path`, `status`, `rh_person`,
@@ -184,8 +193,9 @@ details.
 
 | Version | Change |
 | --- | --- |
-| 1 | Base schema (all tables above except the v2 column) |
+| 1 | Base schema (all tables above except the v2/v3 additions) |
 | 2 | `job_match.breakdown_json` for the explainable score breakdown |
+| 3 | `application_prep` for the application preparation assistant (checklist, questions, documents, review status) |
 
 ## Privacy notes
 

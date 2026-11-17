@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}Alert feeds · CareerPilot AI{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Job alert feeds</h1>
+    <div class="sub">Candidate-supplied RSS/Atom alerts. No scraping, no login automation, no CAPTCHA bypass.</div></div>
+  <form method="post" action="/jobs/scan" class="btn-row">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn" type="submit">Scan all sources</button>
+  </form>
+</div>
+
+{% if message %}<div class="notice">{{ message }}</div>{% endif %}
+
+<div class="grid cols-2">
+  <section class="card">
+    <h2>Registered feeds</h2>
+    {% if feeds %}
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Feed</th><th>Health</th><th>Actions</th></tr></thead>
+      <tbody>
+      {% for f in feeds %}
+      <tr>
+        <td>
+          <strong>{{ f.name }}</strong>
+          <span class="badge {% if f.enabled %}good{% else %}warn{% endif %}">{{ 'on' if f.enabled else 'off' }}</span>
+          <div class="muted small mono" style="word-break:break-all">{{ f.url or 'no URL recorded' }}</div>
+          <div class="muted small">{{ f.health_status }}{% if f.last_error %} · {{ f.last_error }}{% endif %}</div>
+        </td>
+        <td class="nowrap small">{{ f.last_checked_at[:16] if f.last_checked_at else 'never checked' }}</td>
+        <td class="nowrap">
+          {% for action, label in [('test', 'Test'), ('scan', 'Scan')] %}
+          <form method="post" action="/feeds/{{ f.id }}/{{ action }}" class="inline">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small" type="submit">{{ label }}</button>
+          </form>
+          {% endfor %}
+          <form method="post" action="/feeds/{{ f.id }}/{{ 'disable' if f.enabled else 'enable' }}" class="inline">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small" type="submit">{{ 'Disable' if f.enabled else 'Enable' }}</button>
+          </form>
+          <form method="post" action="/feeds/{{ f.id }}/remove" class="inline"
+                onsubmit="return confirm('Remove this feed? Stored jobs are kept.')">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small ghost" type="submit">Remove</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+      <p class="muted">No feeds registered yet. Add one with the form on the right, or from the CLI:</p>
+      <pre class="md mono small">careerpilot sources feed add --name "Naukri alert" --url &lt;private feed URL&gt;</pre>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Add a feed</h2>
+    <form method="post" action="/feeds/add">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label for="name">Feed name</label>
+      <input id="name" name="name" required placeholder="e.g. Naukri SOC analyst alert">
+      <label for="url">Feed URL</label>
+      <input id="url" name="url" required placeholder="https://…">
+      <p class="muted small">Only public http(s) URLs are accepted. Private network addresses are rejected.</p>
+      <button class="btn primary" type="submit">Register feed</button>
+    </form>
+
+    <h3 style="margin-top:1.2rem">How to get a feed URL</h3>
+    <ul class="small muted">
+      <li>Create the alert on the platform you already use, using its own export or RSS option.</li>
+      <li>Paste only URLs you are authorised to use. CareerPilot never logs in on your behalf.</li>
+      <li>Feeds are scanned by <em>Scan all sources</em>, the CLI, and the daily scheduler.</li>
+      <li>The URL is private data and stays in the CareerPilot data directory.</li>
+    </ul>
+
+    {% if restricted %}
+    <h3 style="margin-top:1rem">Restricted platforms</h3>
+    <ul class="small muted">
+      {% for item in restricted %}<li><strong>{{ item.name }}</strong>: {{ item.reason }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

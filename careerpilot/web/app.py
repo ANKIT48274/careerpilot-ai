@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from ..backup import create_backup, export_data
+from ..application_assistant import get_prep, mark_reviewed, prepare_application
 from ..companies import company_profile, research_company
 from ..config import PROJECT_ROOT, get_settings
 from ..connectors import detect_restricted_platform
@@ -28,7 +29,7 @@ from ..profile import load_evidence
 from ..recruiters import discover_for_job, list_contacts
 from ..reports import daily_digest, monthly_skill_report, overview
 from ..requirements import load_requirements
-from ..scan import analyze_jobs, scan_jobs
+from ..scan import analyze_jobs, scan_feed, scan_jobs, test_feed
 from ..scheduler import disable as scheduler_disable
 from ..scheduler import enable as scheduler_enable
 from ..scheduler import install_units, run_daily, status as scheduler_status
@@ -38,9 +39,11 @@ from ..security import (
 )
 from ..skills import gap_analysis, save_gap_snapshot
 from ..store import (
-    candidate_preferences, get_job, list_companies, search_jobs, seed_companies,
-    seed_preferences, seed_sources, set_job_flags, set_preference, get_preference,
+    add_feed, candidate_preferences, get_job, list_companies, list_feeds, remove_feed,
+    save_search_preferences, search_jobs, seed_companies, seed_preferences, seed_sources,
+    set_feed_enabled, set_job_flags, set_preference, get_preference,
 )
+from ..urls import UnsafeURLError, validate_public_url
 from ..tracker import (
     KANBAN_COLUMNS, STATUSES, add_note, calendar_items, create_application,
     due_follow_ups, events, get_application, kanban, list_applications,
@@ -193,21 +196,139 @@ def home(request: Request):
                    recent=recent, tracker=tracker_stats(db), **ctx)
 
 
+# --------------------------------------------------------------- preferences
+def _settings_payload(form: Any) -> dict[str, Any]:
+    experience = {
+        "primary_labels": str(form.get("primary_labels") or ""),
+        "primary_max_years": str(form.get("primary_max_years") or "1"),
+        "secondary_min_years": str(form.get("secondary_min_years") or "1"),
+        "secondary_max_years": str(form.get("secondary_max_years") or "3"),
+        "include_secondary": form.get("include_secondary") is not None,
+    }
+    return {
+        "locations": str(form.get("locations") or ""),
+        "roles": str(form.get("roles") or ""),
+        "work_modes": list(form.getlist("work_modes")),
+        "experience": experience,
+        "freshness_days": str(form.get("freshness_days") or "60"),
+    }
+
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request, saved: str = ""):
+    session = _require(request)
+    db = _db()
+    return _render(request, "settings.html", session, prefs=candidate_preferences(db),
+                   saved=bool(saved), error=None, **_ctx(db))
+
+
+@app.post("/settings")
+async def settings_save(request: Request):
+    session = _require(request)
+    form = await _form(request, session)
+    db = _db()
+    payload = _settings_payload(form)
+    try:
+        prefs = save_search_preferences(db, payload, actor=session.user)
+    except ValueError as exc:
+        preview = {
+            "locations": [{"label": line.strip()} for line in str(payload["locations"]).splitlines()
+                          if line.strip()],
+            "roles": [line.strip() for line in str(payload["roles"]).splitlines() if line.strip()],
+            "work_modes": payload["work_modes"],
+            "experience": payload["experience"],
+            "freshness_days": payload["freshness_days"],
+        }
+        return _render(request, "settings.html", session, prefs=preview, saved=False,
+                       error=str(exc), **_ctx(db))
+    return RedirectResponse(f"/settings?saved=1&n={len(prefs['roles'])}", status_code=303)
+
+
+# -------------------------------------------------------------- alert feeds
+@app.get("/feeds", response_class=HTMLResponse)
+def feeds_page(request: Request, message: str = ""):
+    session = _require(request)
+    db = _db()
+    feeds = list_feeds(db)
+    return _render(request, "feeds.html", session, feeds=feeds, message=message or None,
+                   restricted=settings.sources.get("restricted_platforms", []), **_ctx(db))
+
+
+@app.post("/feeds/add")
+async def feeds_add(request: Request):
+    session = _require(request)
+    form = await _form(request, session)
+    db = _db()
+    name = str(form.get("name") or "").strip()
+    url = str(form.get("url") or "").strip()
+    try:
+        validate_public_url(url)
+        feed = add_feed(db, name, url)
+        add_note = f"Feed registered: {feed['name']} ({feed['id']})"
+    except (UnsafeURLError, ValueError) as exc:
+        return RedirectResponse(f"/feeds?message={_quote(f'Feed rejected: {exc}')}", status_code=303)
+    return RedirectResponse(f"/feeds?message={_quote(add_note)}", status_code=303)
+
+
+@app.post("/feeds/{feed_id}/{action}")
+async def feeds_action(request: Request, feed_id: str, action: str):
+    session = _require(request)
+    await _form(request, session)
+    db = _db()
+    try:
+        if action in ("enable", "disable"):
+            result = set_feed_enabled(db, feed_id, action == "enable")
+            message = f"Feed {feed_id} enabled={result['enabled']}"
+        elif action == "remove":
+            remove_feed(db, feed_id)
+            message = f"Removed feed {feed_id}"
+        elif action == "test":
+            result = test_feed(db, settings, feed_id, limit=3)
+            message = (f"Feed {feed_id}: {result['entries']} sample entries" if result["ok"]
+                       else f"Feed {feed_id} failed: {result.get('error')}")
+        elif action == "scan":
+            result = scan_feed(db, settings, feed_id, limit=150)
+            message = (f"Feed {feed_id}: {result['seen']} seen, {result['new']} new, "
+                       f"{result['duplicates']} duplicate(s), {result['filtered']} filtered")
+        else:
+            raise ValueError(f"unknown feed action: {action}")
+    except ValueError as exc:
+        message = f"Feed action failed: {exc}"
+    return RedirectResponse(f"/feeds?message={_quote(message)}", status_code=303)
+
+
+def _quote(text: str) -> str:
+    from urllib.parse import quote_plus
+    return quote_plus(text)
+
+
 # ------------------------------------------------------------------- jobs
 @app.get("/jobs", response_class=HTMLResponse)
 def jobs_page(request: Request, q: str = "", location: str = "", source: str = "",
-              status: str = "", mode: str = "", saved: str = "", order: str = "match"):
+              status: str = "", mode: str = "", saved: str = "", order: str = "match",
+              employment_type: str = "", posted_within: str = "", skill: str = "",
+              skill_mode: str = "any"):
     session = _require(request)
     db = _db()
     saved_flag = {"1": True, "0": False}.get(saved)
+    skills = [part.strip() for part in skill.split(",") if part.strip()]
+    posted_since = None
+    if posted_within.isdigit() and int(posted_within) > 0:
+        posted_since = (date.today() - timedelta(days=int(posted_within))).isoformat()
     rows = search_jobs(db, text=q or None, location=location or None, source=source or None,
                        status=status or None, work_mode=mode or None,
+                       employment_type=employment_type or None, posted_since=posted_since,
+                       skills=skills or None, skill_mode=skill_mode if skill_mode in ("any", "all") else "any",
                        saved=saved_flag, limit=200, order=order)
     sources = [r["source_platform"] for r in db.query("SELECT DISTINCT source_platform FROM job")]
+    employment_types = [r["employment_type"] for r in db.query(
+        "SELECT DISTINCT employment_type FROM job WHERE employment_type IS NOT NULL "
+        "AND employment_type != '' ORDER BY employment_type")]
     return _render(request, "jobs.html", session, jobs=rows, filters={
         "q": q, "location": location, "source": source, "status": status, "mode": mode,
-        "saved": saved, "order": order,
-    }, sources=sources, heading="Discover jobs", **{})
+        "saved": saved, "order": order, "employment_type": employment_type,
+        "posted_within": posted_within, "skill": skill, "skill_mode": skill_mode,
+    }, sources=sources, employment_types=employment_types, heading="Discover jobs", **{})
 
 
 @app.get("/matches", response_class=HTMLResponse)
@@ -430,7 +551,32 @@ def application_detail(request: Request, application_id: str):
                    events=events(db, application_id), allowed=allowed, statuses=STATUSES,
                    handoff=dict(handoff) if handoff else None,
                    drafts=list_drafts(db, application_id=application_id), interviews=plans,
+                   prep=get_prep(db, application_id),
                    today=date.today().isoformat())
+
+
+@app.post("/applications/{application_id}/prepare")
+async def application_prepare(request: Request, application_id: str):
+    session = _require(request)
+    await _form(request, session)
+    db = _db()
+    try:
+        prepare_application(db, settings, application_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return RedirectResponse(f"/applications/{application_id}#prep", status_code=303)
+
+
+@app.post("/applications/{application_id}/reviewed")
+async def application_reviewed(request: Request, application_id: str):
+    session = _require(request)
+    form = await _form(request, session)
+    db = _db()
+    try:
+        mark_reviewed(db, application_id, confirm=str(form.get("confirm") or ""))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return RedirectResponse(f"/applications/{application_id}#prep", status_code=303)
 
 
 @app.post("/applications/{application_id}/status")

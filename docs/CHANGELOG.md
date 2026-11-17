@@ -2,6 +2,45 @@
 
 All notable changes to CareerPilot AI.
 
+## 1.1.0 — 2026-11-17
+
+Completes the four gaps found in the specification audit. No Resume Harness
+changes, and no OAuth or email-sending code was added.
+
+### Added
+
+- **Dashboard preferences editor** (`/settings`, `careerpilot preferences show|edit`):
+  India-first locations, target roles, work modes, experience band and
+  posted-date window, validated and persisted through the existing preference
+  service.
+- **Alert feed management** (`/feeds`, `careerpilot sources feed ...`): add, list,
+  enable, disable, remove, test and scan candidate-supplied RSS/Atom feeds.
+  Feed URLs stay private; no login, scraping or CAPTCHA bypass is involved.
+- **Application preparation assistant** (`careerpilot applications prepare|prep|reviewed`,
+  `/applications/{id}/prepare`): checklist, document gaps, likely questions with
+  evidence-grounded outlines, and an explicit `REVIEWED` acknowledgement. It
+  never submits an application.
+- **Advanced job filters**: employment type, posted-date window, and repeated
+  skill filters with `any`/`all` matching, in the query layer, the CLI and `/jobs`.
+
+### Changed
+
+- `careerpilot jobs list` accepts `--mode`, `--employment-type`, `--posted-since`,
+  `--posted-within-days`, `--skill` (repeatable), `--skill-mode` and `--role`.
+- `--json` is accepted after job, feed, application-preparation and preference
+  subcommands, not only before them.
+
+### Fixed
+
+- Re-saving preferences with untouched locations no longer stringifies the stored
+  location dictionaries.
+- The seeded `feeds` source placeholder is no longer listed as a registered feed.
+
+### Database
+
+- Schema v3 adds `application_prep`. The migration is additive and existing
+  records are preserved.
+
 ## 1.0.0 — 2026-11-17
 
 First complete release. Independent of the Resume Harness; connected only by a

@@ -4,10 +4,17 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .application_assistant import (
+    get_prep,
+    mark_reviewed,
+    prepare_application,
+    prep_markdown,
+)
 from .backup import create_backup, delete_all_data, export_data, restore_backup
 from .companies import company_facts, company_profile, research_company
 from .config import PROJECT_ROOT, get_settings, load_settings
@@ -20,26 +27,32 @@ from .profile import load_evidence
 from .recruiters import discover_for_job, list_contacts
 from .reports import daily_digest, monthly_skill_report, overview
 from .requirements import extract_requirements, load_requirements, save_requirements
-from .scan import analyze_jobs, scan_jobs, test_sources
+from .scan import analyze_jobs, scan_feed, scan_jobs, test_feed, test_sources
 from .scheduler import disable as scheduler_disable
 from .scheduler import enable as scheduler_enable
 from .scheduler import run_daily, status as scheduler_status
 from .security import check_password_strength
 from .skills import gap_analysis
 from .store import (
+    add_feed,
     candidate_preferences,
     ensure_company,
     get_job,
     get_preference,
     job_by_url,
     list_companies,
+    list_feeds,
+    remove_feed,
+    save_search_preferences,
     search_jobs,
     seed_companies,
     seed_preferences,
     seed_sources,
+    set_feed_enabled,
     set_preference,
     store_job,
 )
+from .urls import UnsafeURLError, validate_public_url
 from .tracker import (
     STATUSES,
     add_note,
@@ -232,6 +245,55 @@ def cmd_sources(args) -> int:
             for item in settings.sources.get("restricted_platforms", []):
                 print(f"- {item['name']}: {item['reason']}")
         return EXIT_OK
+    if args.action == "feed":
+        if args.feed_action == "list":
+            feeds = list_feeds(db)
+            if args.json:
+                emit({"feeds": feeds}, True)
+            else:
+                for feed in feeds:
+                    print(f"{feed['id']}  [{'on' if feed['enabled'] else 'off'}]  {feed['name']}  {feed['url']}"
+                          f"  health={feed['health_status']}")
+                if not feeds:
+                    print("No alert feeds registered. Add one with: "
+                          "careerpilot sources feed add --name \"Naukri alert\" --url <private feed URL>")
+            return EXIT_OK
+        if args.feed_action == "add":
+            try:
+                validate_public_url(args.url)
+            except UnsafeURLError as exc:
+                raise CLIError(f"Refusing feed URL: {exc}") from exc
+            feed = add_feed(db, args.name, args.url)
+            emit(feed, args.json, human=f"Feed registered: {feed['id']} ({feed['name']})")
+            return EXIT_OK
+        if args.feed_action in {"enable", "disable"}:
+            feed = set_feed_enabled(db, args.feed_id, args.feed_action == "enable")
+            emit(feed, args.json, human=f"Feed {feed['id']} enabled={feed['enabled']}")
+            return EXIT_OK
+        if args.feed_action == "remove":
+            feed = remove_feed(db, args.feed_id)
+            emit(feed, args.json, human=f"Removed feed {feed['id']}")
+            return EXIT_OK
+        if args.feed_action == "test":
+            try:
+                result = test_feed(db, settings, args.feed_id, limit=args.limit)
+            except ValueError as exc:
+                raise CLIError(str(exc)) from exc
+            emit(result, args.json,
+                 human=(f"Feed {args.feed_id}: reachable, {result['entries']} sample entries"
+                        if result["ok"] else f"Feed {args.feed_id} failed: {result.get('error')}"))
+            return EXIT_OK if result["ok"] else EXIT_ERROR
+        if args.feed_action == "scan":
+            try:
+                result = scan_feed(db, settings, args.feed_id, limit=args.limit, dry_run=args.dry_run)
+            except ValueError as exc:
+                raise CLIError(str(exc)) from exc
+            emit(result, args.json,
+                 human=(f"Feed scan {result['source']}: {result['seen']} seen, {result['new']} new, "
+                        f"{result['duplicates']} duplicate(s), {result['filtered']} filtered "
+                        f"({result['status']})"))
+            return EXIT_OK if result["status"] == "ok" else EXIT_ERROR
+        raise CLIError(f"unknown feed action: {args.feed_action}")
     results = test_sources(db, settings, kind=args.kind)
     if args.json:
         emit({"results": results}, True)
@@ -239,6 +301,44 @@ def cmd_sources(args) -> int:
         for r in results:
             print(f"[{'OK  ' if r['ok'] else 'FAIL'}] {r['kind']} {r['company']}: {r['message']}")
     return EXIT_OK if all(r["ok"] for r in results) else EXIT_BLOCKED
+
+
+def cmd_preferences(args) -> int:
+    settings, db = _db()
+    if args.action == "show":
+        prefs = candidate_preferences(db)
+        if args.json:
+            emit(prefs, True)
+        else:
+            print("Search preferences (settings, not candidate qualifications)")
+            print("Locations: " + ", ".join(str(item.get("label", "?")) for item in prefs.get("locations", [])))
+            print("Roles: " + ", ".join(prefs.get("roles", [])))
+            print("Work modes: " + ", ".join(prefs.get("work_modes", [])))
+            exp = prefs.get("experience", {}) or {}
+            print(f"Experience: primary <= {exp.get('primary_max_years')}y; secondary "
+                  f"{exp.get('secondary_min_years')}-{exp.get('secondary_max_years')}y "
+                  f"(included={exp.get('include_secondary')})")
+            print(f"Posted within: {prefs.get('freshness_days')} days")
+        return EXIT_OK
+    if args.action == "edit":
+        path = Path(args.file).expanduser()
+        if not path.is_file():
+            raise CLIError(f"preferences file not found: {path}")
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise CLIError(f"preferences file is not valid JSON: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise CLIError("preferences file must contain a JSON object")
+        try:
+            prefs = save_search_preferences(db, payload, actor="cli")
+        except ValueError as exc:
+            raise CLIError(str(exc)) from exc
+        emit(prefs, args.json,
+             human=(f"Preferences saved: {len(prefs['roles'])} roles, {len(prefs['locations'])} locations, "
+                    f"modes={','.join(prefs['work_modes'])}, posted within {prefs['freshness_days']} days"))
+        return EXIT_OK
+    raise CLIError(f"unknown preferences action: {args.action}")
 
 
 def cmd_jobs(args) -> int:
@@ -271,9 +371,14 @@ def cmd_jobs(args) -> int:
                 print(f"  ERROR: {err}")
         return EXIT_OK
     if args.action == "list":
+        posted_since = args.posted_since
+        if not posted_since and getattr(args, "posted_within_days", None):
+            posted_since = (date.today() - timedelta(days=int(args.posted_within_days))).isoformat()
         rows = search_jobs(db, status=args.status, company=args.company, location=args.location,
                            source=args.source, text=args.text, limit=args.limit, order=args.order,
-                           min_score=args.min_score)
+                           min_score=args.min_score, work_mode=args.mode,
+                           employment_type=args.employment_type, posted_since=posted_since,
+                           skills=args.skill, skill_mode=args.skill_mode, role=args.role)
         if args.json:
             emit({"jobs": rows}, True)
         else:
@@ -474,6 +579,25 @@ def cmd_applications(args) -> int:
         emit(result, args.json,
              human=(f"Duplicate prevented: {result['application']['id']}" if result["existing"]
                     else f"Created application {result['application']['id']}"))
+        return EXIT_OK
+    if args.action in {"prepare", "prep"}:
+        application = get_application(db, args.application_id)
+        if not application:
+            raise CLIError(f"application not found: {args.application_id}")
+        if args.action == "prepare":
+            prep = prepare_application(db, settings, args.application_id)
+        else:
+            prep = get_prep(db, args.application_id)
+            if not prep:
+                raise CLIError("No preparation exists. Run: careerpilot applications prepare <id>")
+        if args.json:
+            emit({"preparation": prep, "application": application}, True)
+        else:
+            print(prep_markdown(prep, application))
+        return EXIT_OK
+    if args.action == "reviewed":
+        prep = mark_reviewed(db, args.application_id, confirm=args.confirm)
+        emit(prep, args.json, human=f"Application package reviewed for {args.application_id}.")
         return EXIT_OK
     if args.action == "status":
         result = transition(db, args.application_id, args.new_status, note=args.note,
@@ -772,6 +896,11 @@ def cmd_status(args) -> int:
     return EXIT_OK
 
 
+def _add_json_flag(parser: argparse.ArgumentParser) -> None:
+    """Per-subcommand --json so it works after the subcommand name too."""
+    parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="careerpilot", description=f"CareerPilot AI {__version__}")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
@@ -795,16 +924,45 @@ def build_parser() -> argparse.ArgumentParser:
     sp = p.add_subparsers(dest="action", required=True)
     q = sp.add_parser("list"); q.set_defaults(fn=cmd_sources)
     q = sp.add_parser("test"); q.add_argument("--kind"); q.set_defaults(fn=cmd_sources)
+    q = sp.add_parser("feed", help="Manage candidate-supplied alert feeds")
+    fq = q.add_subparsers(dest="feed_action", required=True)
+    q = fq.add_parser("list"); _add_json_flag(q); q.set_defaults(fn=cmd_sources)
+    q = fq.add_parser("add"); q.add_argument("--name", required=True); q.add_argument("--url", required=True)
+    _add_json_flag(q); q.set_defaults(fn=cmd_sources)
+    for action, help_text in (("enable", "Enable a feed"), ("disable", "Disable a feed"),
+                              ("remove", "Remove a feed"), ("test", "Fetch sample entries")):
+        q = fq.add_parser(action, help=help_text)
+        q.add_argument("feed_id")
+        if action == "test":
+            q.add_argument("--limit", type=int, default=3)
+        _add_json_flag(q)
+        q.set_defaults(fn=cmd_sources)
+    q = fq.add_parser("scan", help="Scan one feed through normalise/dedupe/store")
+    q.add_argument("feed_id"); q.add_argument("--limit", type=int, default=150)
+    q.add_argument("--dry-run", action="store_true"); _add_json_flag(q); q.set_defaults(fn=cmd_sources)
 
     p = sub.add_parser("jobs", help="Job discovery and records")
     sp = p.add_subparsers(dest="action", required=True)
-    q = sp.add_parser("scan"); q.add_argument("--limit", type=int); q.add_argument("--dry-run", action="store_true"); q.set_defaults(fn=cmd_jobs)
-    q = sp.add_parser("analyze"); q.add_argument("--limit", type=int, default=100); q.add_argument("--force", action="store_true"); q.add_argument("--refresh-profile", action="store_true"); q.set_defaults(fn=cmd_jobs)
+    q = sp.add_parser("scan"); q.add_argument("--limit", type=int); q.add_argument("--dry-run", action="store_true")
+    _add_json_flag(q); q.set_defaults(fn=cmd_jobs)
+    q = sp.add_parser("analyze"); q.add_argument("--limit", type=int, default=100); q.add_argument("--force", action="store_true"); q.add_argument("--refresh-profile", action="store_true")
+    _add_json_flag(q); q.set_defaults(fn=cmd_jobs)
     q = sp.add_parser("list"); q.add_argument("--status"); q.add_argument("--company"); q.add_argument("--location")
     q.add_argument("--source"); q.add_argument("--text"); q.add_argument("--limit", type=int, default=50)
-    q.add_argument("--order", default="match"); q.add_argument("--min-score", type=float); q.set_defaults(fn=cmd_jobs)
-    q = sp.add_parser("search"); q.add_argument("query"); q.add_argument("--limit", type=int, default=50); q.set_defaults(fn=cmd_jobs)
-    q = sp.add_parser("show"); q.add_argument("job_id"); q.set_defaults(fn=cmd_jobs)
+    q.add_argument("--order", default="match"); q.add_argument("--min-score", type=float)
+    q.add_argument("--mode", choices=["onsite", "hybrid", "remote"], help="Work mode")
+    q.add_argument("--employment-type", help="e.g. full-time, internship, contract")
+    q.add_argument("--posted-since", help="Published on or after this ISO date (YYYY-MM-DD)")
+    q.add_argument("--posted-within-days", type=int, help="Published in the last N days")
+    q.add_argument("--skill", action="append", help="Required skill; repeat for several")
+    q.add_argument("--skill-mode", choices=["any", "all"], default="any",
+                   help="Match any or all of the --skill values")
+    q.add_argument("--role", help="Role title fragment")
+    _add_json_flag(q)
+    q.set_defaults(fn=cmd_jobs)
+    q = sp.add_parser("search"); q.add_argument("query"); q.add_argument("--limit", type=int, default=50)
+    _add_json_flag(q); q.set_defaults(fn=cmd_jobs)
+    q = sp.add_parser("show"); q.add_argument("job_id"); _add_json_flag(q); q.set_defaults(fn=cmd_jobs)
     q = sp.add_parser("shortlist"); q.add_argument("job_id"); q.add_argument("--notes"); q.set_defaults(fn=cmd_jobs)
     q = sp.add_parser("import"); q.add_argument("--url"); q.add_argument("--file"); q.set_defaults(fn=cmd_jobs)
 
@@ -824,6 +982,13 @@ def build_parser() -> argparse.ArgumentParser:
     q = sp.add_parser("list"); q.add_argument("--status"); q.add_argument("--text"); q.add_argument("--limit", type=int, default=100); q.set_defaults(fn=cmd_applications)
     q = sp.add_parser("show"); q.add_argument("application_id"); q.set_defaults(fn=cmd_applications)
     q = sp.add_parser("create"); q.add_argument("job_id"); q.add_argument("--notes"); q.set_defaults(fn=cmd_applications)
+    q = sp.add_parser("prepare"); q.add_argument("application_id"); _add_json_flag(q)
+    q.set_defaults(fn=cmd_applications)
+    q = sp.add_parser("prep"); q.add_argument("application_id"); _add_json_flag(q)
+    q.set_defaults(fn=cmd_applications)
+    q = sp.add_parser("reviewed"); q.add_argument("application_id"); q.add_argument("--confirm", required=True)
+    _add_json_flag(q)
+    q.set_defaults(fn=cmd_applications)
     q = sp.add_parser("status"); q.add_argument("application_id"); q.add_argument("new_status", choices=STATUSES)
     q.add_argument("--note"); q.add_argument("--confirmation"); q.set_defaults(fn=cmd_applications)
     q = sp.add_parser("note"); q.add_argument("application_id"); q.add_argument("note"); q.set_defaults(fn=cmd_applications)
@@ -865,6 +1030,14 @@ def build_parser() -> argparse.ArgumentParser:
     q = sp.add_parser("daily"); q.add_argument("--date"); q.add_argument("--no-notify", action="store_true"); q.set_defaults(fn=cmd_reports)
     q = sp.add_parser("monthly"); q.set_defaults(fn=cmd_reports)
     q = sp.add_parser("overview"); q.set_defaults(fn=cmd_reports)
+
+    p = sub.add_parser("preferences", help="Search preferences (locations, roles, modes, freshness)")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("show"); _add_json_flag(q); q.set_defaults(fn=cmd_preferences)
+    q = sp.add_parser("edit"); q.add_argument("--file", required=True,
+                                             help="JSON file with any of: locations, roles, work_modes, experience, freshness_days")
+    _add_json_flag(q)
+    q.set_defaults(fn=cmd_preferences)
 
     p = sub.add_parser("profile", help="Candidate projection status")
     sp = p.add_subparsers(dest="action", required=True)

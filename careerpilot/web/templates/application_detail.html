@@ -59,6 +59,81 @@
   </section>
 </div>
 
+<section class="card" id="prep" style="margin-top:1rem">
+  <div class="page-head">
+    <div><h2>Application preparation</h2>
+      <div class="muted small">Checklist, likely questions and missing documents. CareerPilot never submits an application.</div></div>
+    <form method="post" action="/applications/{{ application.id }}/prepare">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn {% if not prep %}primary{% endif %}" type="submit">
+        {% if prep %}Regenerate preparation{% else %}Prepare application{% endif %}</button>
+    </form>
+  </div>
+
+  {% if prep %}
+    <p>Status <span class="badge {% if prep.status == 'reviewed' %}good{% endif %}">{{ prep.status }}</span>
+      <span class="muted small">prepared {{ prep.prepared_at[:16] }}{% if prep.reviewed_at %} · reviewed {{ prep.reviewed_at[:16] }}{% endif %}</span></p>
+
+    <div class="grid cols-2">
+      <div>
+        <h3>Checklist</h3>
+        <ul class="list-clean">
+          {% for item in prep.checklist %}
+          <li>
+            {% if item.status == 'ready' %}<span class="badge good">ready</span>
+            {% elif item.status == 'needs_action' %}<span class="badge warn">needs action</span>
+            {% elif item.status == 'optional' %}<span class="badge">optional</span>
+            {% else %}<span class="badge">verify</span>{% endif %}
+            {{ item.item }}
+            <div class="small muted">{{ item.detail }}</div>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      <div>
+        <h3>Documents</h3>
+        <ul class="list-clean">
+          {% for doc in prep.missing_documents %}
+          <li>
+            {% if doc.status == 'attached' %}<span class="badge good">attached</span>
+            {% elif doc.status == 'missing' %}<span class="badge bad">missing</span>
+            {% elif doc.status == 'optional' %}<span class="badge">optional</span>
+            {% else %}<span class="badge">verify</span>{% endif %}
+            {{ doc.document }}
+            <div class="small muted">{{ doc.detail }}</div>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+
+    <h3 style="margin-top:1rem">Likely application questions</h3>
+    {% for q in prep.questions %}
+    <details>
+      <summary>{{ q.question }}
+        <span class="badge {% if q.status == 'answer_ready' %}good{% else %}warn{% endif %}">{{ q.status|replace('_', ' ') }}</span>
+      </summary>
+      <p class="small">{{ q.outline }}</p>
+    </details>
+    {% endfor %}
+
+    {% if prep.status != 'reviewed' %}
+    <form method="post" action="/applications/{{ application.id }}/reviewed" style="margin-top:1rem">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label for="confirm">Type REVIEWED to acknowledge you will submit through the official page yourself</label>
+      <input id="confirm" name="confirm" placeholder="REVIEWED" autocomplete="off">
+      <button class="btn" type="submit" style="margin-top:.5rem">Mark reviewed</button>
+    </form>
+    {% else %}
+    <p class="notice small">Reviewed by the candidate. Submission still happens outside CareerPilot, and only
+      with a confirmation string recorded below.</p>
+    {% endif %}
+  {% else %}
+    <p class="muted">No preparation yet. CareerPilot will build it from the stored posting, extracted requirements,
+      the saved match and the verified profile projection.</p>
+  {% endif %}
+</section>
+
 <div class="grid cols-2" style="margin-top:1rem">
   <section class="card">
     <h2>Outreach drafts</h2>

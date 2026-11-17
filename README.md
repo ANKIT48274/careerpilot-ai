@@ -24,6 +24,11 @@ is a documented, read-only CLI projection plus a manual job-packet handoff.
   submission confirmation.
 - Produces draft-only outreach, interview preparation, skill-gap analysis,
   daily/monthly reports, notifications, backups, and exports.
+- Prepares each application inside CareerPilot — checklist, missing documents and
+  likely questions with evidence-grounded outlines — then waits for the
+  candidate's explicit `REVIEWED` acknowledgement. Submission stays manual.
+- Lets the candidate edit search preferences and manage RSS/Atom alert feeds from
+  the dashboard instead of editing YAML.
 - Hands a complete job packet to the Resume Harness for manual resume
   generation, then records the returned resume reference.
 
@@ -86,12 +91,17 @@ sed -n 's/^CAREERPILOT_DASHBOARD_PASSWORD=//p' .env
 careerpilot status                       # platform summary
 careerpilot jobs scan --dry-run          # fetch without storing
 careerpilot jobs show <job-id>           # requirements, score, gaps
+careerpilot jobs list --employment-type internship --posted-within-days 14 --skill python
 careerpilot jobs shortlist <job-id>
 careerpilot applications create <job-id>
+careerpilot applications prepare <app-id>          # checklist, questions, documents
+careerpilot applications reviewed <app-id> --confirm REVIEWED
 careerpilot resume handoff <app-id>      # write a job packet for the harness
 careerpilot resume attach <ho-id> --ref /path/to/resume.pdf
 careerpilot outreach draft <app-id> hr_intro --email recruiter@company.com
 careerpilot applications kanban
+careerpilot preferences show             # locations, roles, modes, freshness
+careerpilot sources feed list            # registered alert feeds
 careerpilot reports daily
 careerpilot backup create
 ```
@@ -130,16 +140,17 @@ job packets, drafts, reports, backups, logs, and the manual profile fallback.
 - [SECURITY.md](docs/SECURITY.md)
 - [TESTING.md](docs/TESTING.md)
 - [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
+- [GMAIL_OAUTH_PLAN.md](docs/GMAIL_OAUTH_PLAN.md)
 - [CHANGELOG.md](docs/CHANGELOG.md)
 - [AGENTS.md](docs/AGENTS.md)
 
 ## Status
 
-Version 1.0.0. The discovery, matching, tracking, outreach-draft, reporting,
-backup, dashboard, and Resume Harness handoff paths are implemented and covered
-by 157 offline tests. Automation is disabled by default and requires an explicit
-dry run plus the `ENABLE SCHEDULER` confirmation. Email sending and application
-submission are intentionally blocked.
+Version 1.1.0. The discovery, matching, tracking, outreach-draft, reporting,
+backup, dashboard, application-preparation and Resume Harness handoff paths are
+implemented and covered by 237 offline tests. Automation is disabled by default
+and requires an explicit dry run plus the `ENABLE SCHEDULER` confirmation. Email
+sending, Gmail OAuth and application submission are intentionally absent.
 
 ## Licence and use
 

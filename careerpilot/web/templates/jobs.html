@@ -27,6 +27,19 @@
     <option value="">Any</option>
     {% for s in ['new','active','unverified','expired','closed'] %}<option value="{{ s }}" {% if filters.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
   </select></div>
+  <div><label for="employment_type">Employment type</label><input id="employment_type" name="employment_type"
+    value="{{ filters.employment_type or '' }}" placeholder="full-time / internship" list="employment-types">
+    <datalist id="employment-types">{% for t in employment_types or [] %}<option value="{{ t }}">{% endfor %}</datalist>
+  </div>
+  <div><label for="posted_within">Posted within</label><select id="posted_within" name="posted_within">
+    <option value="">Any time</option>
+    {% for d in [1, 7, 14, 30, 60, 90] %}<option value="{{ d }}" {% if filters.posted_within|string == d|string %}selected{% endif %}>Last {{ d }} days</option>{% endfor %}
+  </select></div>
+  <div><label for="skill">Skills (comma separated)</label><input id="skill" name="skill"
+    value="{{ filters.skill or '' }}" placeholder="burp suite, python"></div>
+  <div><label for="skill_mode">Skill match</label><select id="skill_mode" name="skill_mode">
+    {% for m in ['any','all'] %}<option value="{{ m }}" {% if filters.skill_mode == m %}selected{% endif %}>Match {{ m }}</option>{% endfor %}
+  </select></div>
   <div><label for="order">Sort</label><select id="order" name="order">
     {% for o in ['match','newest','published','company'] %}<option value="{{ o }}" {% if filters.order == o %}selected{% endif %}>{{ o }}</option>{% endfor %}
   </select></div>

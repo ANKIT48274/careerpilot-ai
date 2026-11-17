@@ -359,7 +359,22 @@ SCHEMA_V2 = """
 ALTER TABLE job_match ADD COLUMN breakdown_json TEXT;
 """
 
-MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2}
+SCHEMA_V3 = """
+CREATE TABLE IF NOT EXISTS application_prep (
+    id TEXT PRIMARY KEY,
+    application_id TEXT NOT NULL UNIQUE REFERENCES application(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'prepared',
+    checklist_json TEXT,
+    questions_json TEXT,
+    missing_documents_json TEXT,
+    notes TEXT,
+    prepared_at TEXT NOT NULL,
+    reviewed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_prep_application ON application_prep(application_id);
+"""
+
+MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3}
 LATEST_VERSION = max(MIGRATIONS)
 
 
