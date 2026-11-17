@@ -160,6 +160,14 @@ def _discovery_rows(settings, db: Database, *, gmail_connected: bool) -> list[di
         source_row = health.get(sid) or health.get(alias) or {}
         job_count = counts.get(alias, 0) or counts.get(sid, 0)
 
+        # The static matrix records that a pipeline worked at build time. If the
+        # last stored run failed, the platform is not live-tested *now*, so the
+        # claim is withdrawn and the failure is shown instead.
+        blocked_error = None
+        if source_row.get("health_status") == "error":
+            blocked_error = source_row.get("last_error") or "the last run failed"
+            live = False
+
         # A portal row is one whose own API does not exist; those stay
         # alert-email/manual by design. Feeds, ATS boards and the manual URL
         # importer are working pipelines and are reported as such.
@@ -185,6 +193,14 @@ def _discovery_rows(settings, db: Database, *, gmail_connected: bool) -> list[di
                 "No public job-search API for this platform",
                 "Automated access requires login/CAPTCHA and is not permitted",
             ]
+        if blocked_error:
+            state = "PARTIALLY_AVAILABLE"
+            missing = missing + [f"Last run failed: {blocked_error}"]
+
+        action = PORTAL_ACTIONS.get(sid) or ""
+        if sid == "feeds" and blocked_error:
+            action = ('Add an alert feed URL, then test it: careerpilot sources feed add '
+                      '--name "<name>" --url "<feed url>"')
         rows.append({
             "id": sid,
             "name": source["name"],
@@ -204,7 +220,7 @@ def _discovery_rows(settings, db: Database, *, gmail_connected: bool) -> list[di
             "health": source_row.get("health_status"),
             "jobs_stored": int(job_count or 0),
             "missing": missing,
-            "action": PORTAL_ACTIONS.get(sid) or "",
+            "action": action,
             "notes": source["terms"],
         })
     return rows
@@ -291,7 +307,9 @@ def _harness_row(settings, *, probe: bool) -> dict[str, Any]:
     caps = report.get("capabilities") or {}
     commands = set(report.get("commands") or [])
     missing: list[str] = []
-    if not available:
+    if not probed:
+        missing.append("Not probed (--no-probe): run careerpilot resume status")
+    elif not available:
         missing.append(report.get("error") or "Resume Harness not reachable")
     elif not person:
         missing.append("Set RESUME_HARNESS_PERSON to the harness person folder id")
@@ -314,8 +332,10 @@ def _harness_row(settings, *, probe: bool) -> dict[str, Any]:
         "last_sync": None,
         "last_error": report.get("error"),
         "missing": missing,
-        "action": "" if configured else
-                  "Run: RESUME_HARNESS_PERSON=<person> careerpilot profile status --refresh",
+        "action": "" if configured else (
+            "Run without --no-probe, or run: careerpilot resume status"
+            if not probed else
+            "Set RESUME_HARNESS_PERSON to the harness person folder id"),
         "notes": f"version {report.get('version') or 'unknown'}; person "
                  f"{person or 'not resolved'}; cached={report.get('cached')}",
         "capabilities": {

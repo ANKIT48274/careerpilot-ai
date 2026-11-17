@@ -101,6 +101,29 @@ class TestHonesty:
         assert row["missing"]
 
 
+class TestFailedRunsWithdrawClaims:
+    def test_a_failed_last_run_is_not_reported_as_live_tested(self, db, settings):
+        db.execute(
+            "UPDATE job_source SET health_status = 'error', last_error = 'blocked URL (empty URL)' "
+            "WHERE id = 'feeds'"
+        )
+        matrix = connections.build(settings, db, probe_harness=False)
+        row = _row(matrix, "feeds")
+        assert row["live_tested"] is False
+        assert row["state"] == "PARTIALLY_AVAILABLE"
+        assert any("empty URL" in item for item in row["missing"])
+        assert row["action"]
+
+    def test_a_healthy_source_keeps_its_live_tested_state(self, db, settings):
+        db.execute(
+            "UPDATE job_source SET health_status = 'healthy', last_error = NULL, "
+            "last_ok_at = '2026-11-18T08:00:00+05:30' WHERE id = 'greenhouse'"
+        )
+        row = _row(connections.build(settings, db, probe_harness=False), "greenhouse")
+        assert row["live_tested"] is True
+        assert row["state"] == "LIVE_TESTED"
+
+
 class TestSummary:
     def test_summary_counts_match_the_rows(self, matrix):
         rows = matrix["rows"]

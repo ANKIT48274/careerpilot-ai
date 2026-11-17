@@ -20,6 +20,10 @@ careerpilot connections --json      # or /api/connections with the dashboard ope
 `IMPLEMENTED` alone is never reported as connected. This is enforced by
 `careerpilot/connections.py` and by `tests/test_connections.py`.
 
+A stored failure withdraws the claim: if a source's last recorded run has
+`health_status = error`, the row drops out of `LIVE_TESTED` and shows the error,
+even though the pipeline itself was verified at build time.
+
 Status vocabulary: `LIVE_TESTED`, `AUTHORIZED`, `CONNECTED`, `CONFIGURED`,
 `IMPLEMENTED`, `PARTIALLY_AVAILABLE`, `BLOCKED`, `NOT_AVAILABLE`.
 
@@ -31,7 +35,7 @@ Status vocabulary: `LIVE_TESTED`, `AUTHORIZED`, `CONNECTED`, `CONFIGURED`,
 | Lever postings | Public postings API | LIVE_TESTED | Employer form (manual submit) | 3 boards configured |
 | Ashby job boards | Public posting API | LIVE_TESTED | Employer form (manual submit) | 1 board configured |
 | Company career pages | HTML + JSON-LD on the official page | LIVE_TESTED | Employer form (manual submit) | 3 pages configured, robots-aware |
-| Candidate RSS/Atom feeds | Feed polling | LIVE_TESTED | n/a | Candidate supplies the feed URL |
+| Candidate RSS/Atom feeds | Feed polling | LIVE_TESTED\* | n/a | Candidate supplies the feed URL. No feed is configured right now, so the row currently reads PARTIALLY_AVAILABLE with the last error |
 | Candidate-supplied job link | Public page fetch + JSON-LD | LIVE_TESTED | n/a | Restricted hosts refused |
 | LinkedIn | Alert-email import + manual URL | PARTIALLY_AVAILABLE | Portal (manual) | No public job API; scraping not used |
 | Naukri | Alert-email import + manual URL | PARTIALLY_AVAILABLE | Portal (manual) | Login required; automation not permitted |

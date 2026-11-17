@@ -35,7 +35,7 @@ scope and bumps the version to **2.0.0**.
 | Resume Harness | Headless `prepare` (company/job/app/settings) and `generate` (truth → lint → build → check → export) | `integrations/resume_harness/generate.py` |
 | Resume CLI | `careerpilot resume prepare <app>` and `careerpilot resume generate <app>` | `careerpilot/cli.py` |
 | Gmail capability check | `careerpilot gmail verify` reports read and send separately, never sends | `careerpilot/gmail/verify.py`, `careerpilot/cli.py` |
-| Tests | 402 → **457** offline tests | `tests/test_alert_parse.py`, `test_connections.py`, `test_resume_generate.py`, `test_gmail_verify.py`, extended `test_pipeline_e2e.py`, `test_gmail_alerts.py` |
+| Tests | 402 → **459** offline tests | `tests/test_alert_parse.py`, `test_connections.py`, `test_resume_generate.py`, `test_gmail_verify.py`, extended `test_pipeline_e2e.py`, `test_gmail_alerts.py` |
 | Config | Version 2.0.0, `.env.example` completed | `pyproject.toml`, `careerpilot/__init__.py`, `.env.example` |
 
 ## 3. Per-capability verdict

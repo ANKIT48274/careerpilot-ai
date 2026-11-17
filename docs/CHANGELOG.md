@@ -34,7 +34,7 @@ none is reported as connected.
 - **Gmail capability check** (`careerpilot/gmail/verify.py`,
   `careerpilot gmail verify`): reports read and send capability separately,
   validates the Desktop-app client file, and never sends.
-- **Tests**: 402 → 457 (`test_alert_parse`, `test_connections`,
+- **Tests**: 402 → 459 (`test_alert_parse`, `test_connections`,
   `test_resume_generate`, `test_gmail_verify`, extended pipeline and alert tests).
 - **Documentation**: FINAL_INTEGRATION_AUDIT, PLATFORM_CONNECTION_MATRIX,
   GMAIL_SETUP_AND_VERIFICATION, LINKEDIN_INTEGRATION, NAUKRI_INTEGRATION,

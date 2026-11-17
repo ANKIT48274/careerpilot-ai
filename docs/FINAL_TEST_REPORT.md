@@ -9,13 +9,13 @@ Date: **2026-11-18** (Asia/Kolkata).
 | Git commit | `7b801e4` | see the commit created with this report |
 | Package version | 1.3.0 | **2.0.0** |
 | Database schema | v5 | v5 (unchanged, no migration needed) |
-| Tests passing | 402 | **457** |
+| Tests passing | 402 | **459** |
 | Tests failing | 0 | **0** |
 | Offline-only | yes | yes (no test touches the network, the real DB or the harness) |
 
 ```
 $ python3 -m pytest
-457 passed, 35 warnings in 35.78s
+459 passed, 35 warnings in 39.96s
 ```
 
 The only warnings are Starlette's per-request-cookie deprecation notices in the
@@ -28,7 +28,7 @@ web tests. They are pre-existing and do not affect behaviour.
 | `python3 -m compileall -q careerpilot integrations scripts` | exit 0 (no syntax errors) |
 | Import check of every new module | ok |
 | Packaged linter (ruff/flake8) | **not installed** on this machine; no substitute was fabricated |
-| Test collection | 457 tests collected from `tests/` and `integrations/resume_harness/tests/` |
+| Test collection | 459 tests collected from `tests/` and `integrations/resume_harness/tests/` |
 
 ## Real database
 
@@ -102,7 +102,7 @@ accounts remain unconnected because no credentials exist here.
 | File | Focus |
 | --- | --- |
 | `tests/test_alert_parse.py` | portal detection, block parsing, company/title disambiguation, HTML bodies, injection safety |
-| `tests/test_connections.py` | status vocabulary, honesty invariants, summary maths, dashboard page and JSON API |
+| `tests/test_connections.py` | status vocabulary, honesty invariants (including withdrawing a live-tested claim after a failed run), summary maths, dashboard page and JSON API |
 | `tests/test_resume_generate.py` | prepare, start-menu flags, ambiguity stop, generate, failure paths, file verification, audit |
 | `tests/test_gmail_verify.py` | client-file checks, read vs send, account pinning, broken token |
 | `tests/test_pipeline_e2e.py` | S–T: portal alert import end-to-end, dedupe, scheduler dry run, matrix consistency |
