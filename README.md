@@ -137,7 +137,7 @@ job packets, drafts, reports, backups, logs, and the manual profile fallback.
 
 Version 1.0.0. The discovery, matching, tracking, outreach-draft, reporting,
 backup, dashboard, and Resume Harness handoff paths are implemented and covered
-by 152 offline tests. Automation is disabled by default and requires an explicit
+by 157 offline tests. Automation is disabled by default and requires an explicit
 dry run plus the `ENABLE SCHEDULER` confirmation. Email sending and application
 submission are intentionally blocked.
 

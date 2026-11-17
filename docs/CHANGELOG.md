@@ -48,7 +48,7 @@ read-only profile projection and a manual job-packet handoff.
   recruiters, applications, resume, outreach, interviews, skills, reports,
   profile, backup, scheduler, dashboard.
 - **Documentation:** README plus 13 documents.
-- **Tests:** 152 offline tests across text utilities, URLs, normalisation,
+- **Tests:** 157 offline tests across text utilities, URLs, normalisation,
   connectors, matching, requirements, tracker, outreach, security, scheduler,
   handoff, web, and the Resume Harness projection.
 

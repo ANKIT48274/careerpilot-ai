@@ -16,7 +16,7 @@ submits an application, or touches the real `~/careerpilot-data` directory or
 the Resume Harness. Connector tests use `httpx.MockTransport`; SSRF tests stub
 DNS resolution.
 
-Latest run: **152 passed**.
+Latest run: **157 passed**.
 
 ## Coverage by area
 
@@ -24,7 +24,8 @@ Latest run: **152 passed**.
 | --- | --- |
 | `tests/test_textutil.py` | Experience/salary parsing, work mode, country, HTML, injection, slug/title |
 | `tests/test_urls.py` | SSRF rejections, DNS rebinding, canonical URLs |
-| `tests/test_normalize.py` | Normalisation and storage, duplicates, flags, preference seeding |
+| `tests/test_normalize.py` | Normalisation and storage, flags, preference seeding |
+| `tests/test_dedupe.py` | Canonical key, canonical URL, company/title/location, description similarity |
 | `tests/test_connectors.py` | Greenhouse/Lever/Ashby/careers parsing, manual import, restricted hosts, title gate |
 | `tests/test_matching.py` | Score bounds, breakdown, evidence, gaps, salary/experience concerns, persistence |
 | `tests/test_requirements.py` | Mandatory vs preferred, certifications, years, title keywords, no guessing |
