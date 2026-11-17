@@ -14,9 +14,18 @@ python3 -m pytest tests/test_matching.py -q
 The suite is fully offline. No test contacts a real job board, sends email,
 submits an application, or touches the real `~/careerpilot-data` directory or
 the Resume Harness. Connector tests use `httpx.MockTransport`; SSRF tests stub
-DNS resolution.
+DNS resolution; Gmail tests inject a fake client that records raw messages
+instead of calling the API; WhatsApp tests inject an `httpx.MockTransport`.
 
-Latest run: **270 passed**.
+`tests/test_pipeline_e2e.py` walks the whole pipeline with mock jobs: six role
+families stored and classified, a published application email extracted and
+verified, a hiring post parsed and recorded, a Resume Harness packet written, an
+email draft prepared and approved, a send performed against a fake Gmail client,
+the duplicate blocked, the message id recorded, a recruiter reply detected, the
+tracker updated, WhatsApp status reported and the dashboard rendered. Nothing
+leaves the machine.
+
+Latest run: **402 passed**.
 
 ## Coverage by area
 
@@ -38,6 +47,13 @@ Latest run: **270 passed**.
 | `tests/test_preferences.py` | Location parsing, preference validation, persistence, CLI editor |
 | `tests/test_feeds.py` | Feed add/list/toggle/remove, single-feed test, scan pipeline, dry run, scope filter |
 | `tests/test_application_prep.py` | Checklist, document gaps, question outlines, no submission, `REVIEWED` gate |
+| `tests/test_roles.py` | Role taxonomy counts, word-boundary classification, longest-title wins, evidence gates, coverage merge |
+| `tests/test_email_routes.py` | Address extraction, mailbox classification, explicit-instruction requirement, domain confidence, dedupe, idempotent recording |
+| `tests/test_apply.py` | Mode validation, `ENABLE AUTO APPLY` phrase, eligibility gates, prepare/approve/send, duplicates, queue guards |
+| `tests/test_hiring_posts.py` | Post parsing, missing facts stay missing, non-application addresses, recording, untrusted-text flags |
+| `tests/test_gmail_alerts.py` | Alert query, dry run, restricted portals never fetched, import cap, message category, failure isolation |
+| `tests/test_whatsapp.py` | Disabled default, credential/template gates, template payload, mocked transport, token never echoed |
+| `tests/test_pipeline_e2e.py` | Spec cases A–R over mock jobs: discovery, routes, handoff, draft, controlled send, duplicate, reply, tracker, dashboard |
 | `tests/test_job_filters.py` | Employment type, posted-since, any/all skill matching, CLI flags |
 | `tests/test_web_features.py` | Preferences page, feeds page and actions, preparation routes, filter UI |
 | `tests/test_gmail.py` | OAuth client validation, token perms, connect/account mismatch, revoke, send gates, duplicate-send refusal, reply sync idempotency, provider dispatch, CLI and dashboard state |

@@ -70,7 +70,7 @@
 | Module | Responsibility |
 | --- | --- |
 | `config.py` | Loads `.env` and YAML; typed accessors; project paths |
-| `db.py` | SQLite connection, schema v2, migrations, audit helper |
+| `db.py` | SQLite connection, schema v5, migrations, audit helper |
 | `models.py` | Data contracts and skill alias matching |
 | `textutil.py` | Sanitisation, HTML-to-text, experience/salary parsing, work mode, country, injection flags |
 | `urls.py` | SSRF validation, canonical URLs, import safety |
@@ -92,6 +92,13 @@
 | `backup.py` | Verified backup, restore, export, delete |
 | `security.py` | Password hashing, sessions, CSRF, redaction |
 | `profile.py` | Projection source priority and cache |
+| `roles.py` | India-first role taxonomy, classification, evidence gates |
+| `email_routes.py` | Published application-address extraction and recording |
+| `apply.py` | Email application modes, eligibility gates, prepare/approve/send, queue |
+| `hiring_posts.py` | Candidate-supplied hiring post parsing and recording |
+| `source_matrix.py` | Per-source capability matrix and summary |
+| `whatsapp.py` | Optional Meta Cloud API template notifications |
+| `gmail/` | OAuth, client wrapper, gated send, reply sync, alert ingestion |
 | `web/app.py` | FastAPI dashboard and JSON API |
 | `integrations/resume_harness/` | Read-only connector, projection, handoff |
 

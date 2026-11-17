@@ -33,6 +33,17 @@ class GmailClient:
             metadataHeaders=["From", "To", "Subject", "Date"],
         ).execute() or {}
 
+    def search_message_ids(self, query: str, *, max_results: int = 20) -> list[str]:
+        data = self.service.users().messages().list(
+            userId="me", q=query, maxResults=max_results,
+        ).execute() or {}
+        return [str(item["id"]) for item in data.get("messages") or [] if item.get("id")]
+
+    def get_message(self, message_id: str) -> dict[str, Any]:
+        return self.service.users().messages().get(
+            userId="me", id=message_id, format="full",
+        ).execute() or {}
+
 
 def build_client(credentials: Any) -> GmailClient:
     from googleapiclient.discovery import build

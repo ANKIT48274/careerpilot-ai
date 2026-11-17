@@ -19,8 +19,8 @@ Never put secrets in `config/*.yaml`. Never commit `.env`.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `locations` | Indore, Remote, Ahmedabad, Anywhere in India, Bengaluru, Pune, Mumbai, Hyderabad, Delhi NCR | Ordered preference list; `label`, `city`, `region`, `country`, `remote`, `priority` |
-| `roles` | 9 target roles | VAPT Engineer, Penetration Tester, Network Security Engineer, AI Security Engineer, AI Red Team Engineer, Network Engineer, SOC Analyst L1, Security Analyst, IT Infrastructure Engineer |
+| `locations` | 28 India-wide entries | Ordered preference list; `label`, `city`, `region`, `country`, `remote`, `priority`. Covers every region plus `Anywhere in India` and `Remote (India)`; international search stays disabled |
+| `roles` | 62 titles across 7 families | Flat discovery list generated from `config/roles.yaml`; keep both in sync |
 | `work_modes` | onsite, hybrid, remote | Accepted work modes |
 | `experience.primary_labels` | fresher, graduate trainee, entry-level, junior, associate, SOC L1 | Early-career signals |
 | `experience.primary_max_years` | `1` | Primary experience ceiling |
@@ -105,6 +105,31 @@ Never put secrets in `config/*.yaml`. Never commit `.env`.
 | `session_hours` | `12` | Dashboard session lifetime |
 | `csrf_required` | `true` | CSRF on every POST |
 
+## `config/roles.yaml`
+
+The role taxonomy behind discovery gating, coverage reporting and the evidence
+gates. Seven families, 62 titles:
+
+| Family | Titles | Extra evidence required |
+| --- | --- | --- |
+| `offsec` | 16 | none |
+| `web_api` | 7 | none |
+| `network_security` | 6 | none |
+| `ai_security` | 7 | none |
+| `general_cyber` | 12 | none |
+| `soc` | 7 | SIEM, alert triage, incident analysis, log analysis |
+| `it_infra` | 7 | Windows, Linux, Active Directory, networking, DNS |
+
+An evidence requirement is never auto-satisfied: a missing item is reported as a
+gap and the application stops for human review. `careerpilot preferences
+coverage` prints the counts; `careerpilot preferences coverage --apply` merges
+the taxonomy titles and configured locations into the stored preferences without
+removing the candidate's own entries.
+
+A title matches on word boundaries, and the longest matching title wins, so
+`Junior VAPT Engineer` classifies as `offsec` and `SoC Design Engineer` never
+classifies as a security-operations role.
+
 ## `config/sources.yaml`
 
 - `sources[]`: enabled connector registry (`greenhouse`, `lever`, `ashby`,
@@ -139,6 +164,13 @@ Seed company registry. Each entry has `name`, `domain`, `website`,
 | `CAREERPILOT_GMAIL_TOKEN_PATH` | no | Token file (default `$CAREERPILOT_DATA_DIR/secrets/gmail_token.json`, mode `0600`) |
 | `CAREERPILOT_GMAIL_ACCOUNT` | no | Expected signed-in address; a mismatch stores nothing |
 | `CAREERPILOT_GMAIL_SEND_ENABLED` | no | `true` allows `gmail_api` sending of approved drafts (default off) |
+| `CAREERPILOT_WHATSAPP_ENABLED` | no | `true` enables the WhatsApp notifier (default off) |
+| `CAREERPILOT_WHATSAPP_PHONE_ID` | with WhatsApp | Meta Cloud API phone-number id |
+| `CAREERPILOT_WHATSAPP_TOKEN` | with WhatsApp | Meta Cloud API access token (never logged) |
+| `CAREERPILOT_WHATSAPP_RECIPIENT` | with WhatsApp | Candidate's own number in E.164 form |
+| `CAREERPILOT_WHATSAPP_TEMPLATE_DIGEST` | with WhatsApp | Approved daily-digest template name |
+| `CAREERPILOT_WHATSAPP_TEMPLATE_ALERT` | with WhatsApp | Approved single-alert template name |
+| `CAREERPILOT_WHATSAPP_TEMPLATE_LANG` | no | Template language code (default `en`) |
 
 ## Gmail (optional, off by default)
 
@@ -177,6 +209,25 @@ password:
 ```bash
 sed -n 's/^CAREERPILOT_DASHBOARD_PASSWORD=//p' .env
 ```
+
+## Apply policy (stored preference)
+
+The email-application policy lives in the `apply_policy` preference, not in YAML,
+because it changes per candidate decision.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `mode` | `approval_required` | `draft_only`, `approval_required` or `rule_based` |
+| `enabled` | `false` | Required for `rule_based` sends |
+| `allowed_families` | `[]` | Role families allowed in `rule_based` mode |
+| `min_match_score` | `45.0` | Score floor, 0–100 |
+| `daily_limit` | `10` | Sends per day in `rule_based` mode, 0–100 |
+| `require_published_email` | `true` | Only published application addresses may be used |
+| `signature_name` | `""` | Public name used to sign emails; contact details stay out |
+| `contact_lookback_days` | `30` | Duplicate-recipient window |
+| `template_kind` | `application_email` | Outreach template used for the draft |
+
+See `docs/APPLICATIONS.md` for the full gate list.
 
 ## Editing search preferences
 

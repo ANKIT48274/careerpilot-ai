@@ -46,6 +46,7 @@ class Settings:
     settings: dict[str, Any] = field(default_factory=dict)
     sources: dict[str, Any] = field(default_factory=dict)
     companies: dict[str, Any] = field(default_factory=dict)
+    roles: dict[str, Any] = field(default_factory=dict)
     data_dir: Path = field(default_factory=lambda: Path.home() / "careerpilot-data")
 
     @property
@@ -116,6 +117,7 @@ def load_settings() -> Settings:
         settings=_read_yaml("settings.yaml"),
         sources=_read_yaml("sources.yaml"),
         companies=_read_yaml("companies.yaml"),
+        roles=_read_yaml("roles.yaml"),
         data_dir=data_dir,
     )
 

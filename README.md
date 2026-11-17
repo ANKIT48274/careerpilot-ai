@@ -12,10 +12,13 @@ is a documented, read-only CLI projection plus a manual job-packet handoff.
 - Discovers public job postings from Greenhouse, Lever, Ashby, official careers
   pages (HTML / JSON-LD), candidate-supplied RSS/Atom alert feeds, and manual
   URL import.
-- Filters postings against the candidate's real preferences: nine target roles,
-  India-first locations (Indore, Ahmedabad, Bengaluru, Pune, Mumbai, Hyderabad,
-  Delhi NCR, anywhere in India, remote), early-career experience, and onsite /
-  hybrid / remote modes.
+- Filters postings against the candidate's real preferences: 62 role titles
+  across seven families (VAPT/offensive, web & API, network, AI security,
+  general cybersecurity, SOC, IT infrastructure), India-wide locations (all
+  regions plus `Anywhere in India` and `Remote (India)`), early-career
+  experience with a 1–3 year secondary band, and onsite / hybrid / remote modes.
+  Internships, contracts, apprenticeships and graduate-trainee roles are all in
+  scope, and there is no salary filter.
 - Extracts requirements deterministically from a curated skill catalogue. It
   does not guess skills that are not in the catalogue.
 - Scores each job with a transparent, weighted breakdown. The score is a
@@ -31,14 +34,32 @@ is a documented, read-only CLI projection plus a manual job-packet handoff.
   the dashboard instead of editing YAML.
 - Hands a complete job packet to the Resume Harness for manual resume
   generation, then records the returned resume reference.
+- Extracts **published application emails**: an address becomes an apply route
+  only when the posting explicitly says to send an application, resume or CV to
+  it. Support, sales, billing and `no-reply` addresses are never used.
+- Runs the email-application workflow in three modes — draft only, approval
+  required (default), and explicitly activated rule-based sending — with
+  duplicate, recipient-history and daily-limit protection.
+- Reads job-alert emails and recruiter replies through Gmail read-only access,
+  and records a message id as submission evidence.
+- Parses candidate-supplied hiring posts, and reports a source capability matrix
+  so it is always clear what is automated, read-only, manual or not attempted.
+- Sends optional one-way WhatsApp status notifications through the official Meta
+  Cloud API, disabled until credentials, templates and consent exist.
 
 ## Safety guarantees
 
 - Local-only by default: the dashboard binds to `127.0.0.1`, data lives outside
   the source tree, files are created with private permissions.
-- No application is submitted. No email is sent. Outreach is `draft_only`;
-  sending requires approved SMTP configuration and an explicit `SEND`
-  confirmation, and is not configured by default.
+- No application is submitted through an ATS API, and no portal account is
+  connected. Outreach defaults to `draft_only`; email applications default to
+  `approval_required`, which needs an approved draft, an approved application and
+  an explicit `SEND` confirmation. Both a provider and
+  `CAREERPILOT_GMAIL_SEND_ENABLED=true` (or SMTP credentials) are required.
+- Applications go only to addresses published in the posting. Nothing is
+  guessed, and no bulk or unsolicited mail is possible: `job_id` is unique,
+  duplicate sends are refused and repeated recipients inside the lookback window
+  are blocked.
 - No LinkedIn/Naukri/Indeed scraping, no login automation, no CAPTCHA bypass,
   no mass outreach.
 - Job descriptions are treated as untrusted data. Instruction-like text is
@@ -101,6 +122,16 @@ careerpilot resume attach <ho-id> --ref /path/to/resume.pdf
 careerpilot outreach draft <app-id> hr_intro --email recruiter@company.com
 careerpilot applications kanban
 careerpilot preferences show             # locations, roles, modes, freshness
+careerpilot preferences coverage --apply # India-wide roles + locations
+careerpilot sources matrix               # what is automated vs manual per source
+careerpilot posts parse --file post.txt  # read a candidate-supplied hiring post
+careerpilot email-routes scan --all      # extract published application emails
+careerpilot apply check <job-id>         # eligibility, with every reason printed
+careerpilot apply prepare <job-id>       # application + signed email draft
+careerpilot apply approve <app-id> --confirm APPROVE
+careerpilot apply send <app-id> --confirm SEND
+careerpilot gmail alerts --dry-run       # job-alert inbox, read-only
+careerpilot notify whatsapp status
 careerpilot sources feed list            # registered alert feeds
 careerpilot reports daily
 careerpilot backup create
@@ -136,6 +167,8 @@ job packets, drafts, reports, backups, logs, and the manual profile fallback.
 - [API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md)
 - [DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md)
 - [CONNECTORS.md](docs/CONNECTORS.md)
+- [SOURCES.md](docs/SOURCES.md)
+- [APPLICATIONS.md](docs/APPLICATIONS.md)
 - [RESUME_HARNESS_INTEGRATION.md](docs/RESUME_HARNESS_INTEGRATION.md)
 - [SECURITY.md](docs/SECURITY.md)
 - [TESTING.md](docs/TESTING.md)
@@ -147,11 +180,18 @@ job packets, drafts, reports, backups, logs, and the manual profile fallback.
 
 ## Status
 
-Version 1.2.0. The discovery, matching, tracking, outreach-draft, reporting,
-backup, dashboard, application-preparation and Resume Harness handoff paths are
-implemented and covered by 237 offline tests. Automation is disabled by default
-and requires an explicit dry run plus the `ENABLE SCHEDULER` confirmation. Email
-sending, Gmail OAuth and application submission are intentionally absent.
+Version 1.3.0. The discovery, matching, tracking, outreach-draft, reporting,
+backup, dashboard, application-preparation, published-email extraction,
+email-application and Resume Harness handoff paths are implemented and covered by
+**402 offline tests**. Gmail OAuth, approval-gated sending, reply detection and
+job-alert ingestion are implemented; the live connection needs the candidate's
+Desktop-app OAuth client and consent. WhatsApp notifications are implemented but
+disabled. The scheduler and rule-based sending are disabled until a successful
+dry run and explicit activation. No ATS submission, portal automation or
+LinkedIn/Naukri messaging exists by design.
+
+See [SOURCES.md](docs/SOURCES.md) for the per-source capability matrix and
+[APPLICATIONS.md](docs/APPLICATIONS.md) for the application workflow.
 
 ## Licence and use
 

@@ -27,6 +27,9 @@ from .profile import load_evidence
 from .recruiters import discover_for_job, list_contacts
 from .reports import daily_digest, monthly_skill_report, overview
 from .requirements import extract_requirements, load_requirements, save_requirements
+from . import roles as role_taxonomy
+from . import source_matrix
+from . import whatsapp
 from .scan import analyze_jobs, scan_feed, scan_jobs, test_feed, test_sources
 from .scheduler import disable as scheduler_disable
 from .scheduler import enable as scheduler_enable
@@ -81,6 +84,16 @@ from .outreach import (
 from .delivery import PROVIDERS as EMAIL_PROVIDERS
 from .delivery import resolve_provider as resolve_email_provider
 from .delivery import send_approved as send_approved_email
+from . import apply as apply_workflow
+from . import email_routes
+from . import hiring_posts
+from .apply import approve as apply_approve
+from .apply import evaluate as apply_evaluate
+from .apply import get_policy as apply_policy
+from .apply import prepare as apply_prepare
+from .apply import queue as apply_queue
+from .apply import send as apply_send
+from .apply import set_policy as apply_set_policy
 from .gmail import SEND_FLAG as GMAIL_SEND_FLAG
 from .gmail import auth as gmail_auth
 from .gmail.auth import GmailError
@@ -186,6 +199,12 @@ def cmd_doctor(args) -> int:
     add("candidate_projection", evidence is not None,
         f"{status.get('source')} ({evidence.revision})" if evidence else (status.get("error") or "no projection"),
         level="warning")
+    policy = apply_workflow.get_policy(db)
+    add("apply_policy", policy["mode"] != "draft_only",
+        f"mode={policy['mode']} enabled={policy['enabled']} "
+        f"min_score={policy['min_match_score']} daily_limit={policy['daily_limit']} "
+        f"published_email_only={policy['require_published_email']}",
+        level="info")
     add("email_sending", not smtp_configured(), "draft-only (SMTP not configured)" if not smtp_configured() else "SMTP configured",
         level="info")
     gmail_state = gmail_auth.status(settings, db)
@@ -314,6 +333,18 @@ def cmd_sources(args) -> int:
                         f"({result['status']})"))
             return EXIT_OK if result["status"] == "ok" else EXIT_ERROR
         raise CLIError(f"unknown feed action: {args.feed_action}")
+    if args.action == "matrix":
+        rows = source_matrix.matrix(settings)
+        if args.json:
+            emit({"sources": rows, "summary": source_matrix.summary(settings)}, True)
+        else:
+            for row in rows:
+                print(f"- {row['name']} [{row['integration']}] discovery={row['discovery']}; "
+                      f"apply={row['apply']}; terms={row['terms']}")
+            summary = source_matrix.summary(settings)
+            print("")
+            print(f"{summary['sources']} sources: {summary['by_integration']}")
+        return EXIT_OK
     results = test_sources(db, settings, kind=args.kind)
     if args.json:
         emit({"results": results}, True)
@@ -357,6 +388,35 @@ def cmd_preferences(args) -> int:
         emit(prefs, args.json,
              human=(f"Preferences saved: {len(prefs['roles'])} roles, {len(prefs['locations'])} locations, "
                     f"modes={','.join(prefs['work_modes'])}, posted within {prefs['freshness_days']} days"))
+        return EXIT_OK
+    if args.action == "coverage":
+        summary = role_taxonomy.coverage(settings)
+        if args.apply:
+            prefs = candidate_preferences(db)
+            configured = settings.get("search.locations", [])
+            existing = list(prefs.get("locations") or [])
+            known = {str(item.get("label")) for item in existing if isinstance(item, dict)}
+            merged_locations = existing + [dict(item) for item in configured
+                                           if str(item.get("label")) not in known]
+            merged_roles = role_taxonomy.merge_into(prefs.get("roles") or [], settings)
+            try:
+                prefs = save_search_preferences(
+                    db, {"locations": merged_locations, "roles": merged_roles}, actor="cli")
+            except ValueError as exc:
+                raise CLIError(str(exc)) from exc
+            summary = dict(summary, applied=True,
+                           locations=len(prefs["locations"]), roles=len(prefs["roles"]))
+            emit(summary, args.json,
+                 human=f"Coverage applied: {len(prefs['locations'])} locations, "
+                       f"{len(prefs['roles'])} role titles across {summary['families']} families.")
+            return EXIT_OK
+        emit(summary, args.json,
+             human="\n".join(
+                 [f"Role families: {summary['families']} ({summary['titles']} titles)"]
+                 + [f"- {fid}: {count}" for fid, count in summary["by_family"].items()]
+                 + [f"Evidence gates: {', '.join(summary['evidence_gates'])}"]
+                 + ["", "Apply the configured India-wide coverage with: "
+                       "careerpilot preferences coverage --apply"]))
         return EXIT_OK
     raise CLIError(f"unknown preferences action: {args.action}")
 
@@ -486,6 +546,12 @@ def cmd_jobs(args) -> int:
             normalized.company_id = ensure_company(db, normalized.company_name)
             outcome = store_job(db, normalized)
             save_requirements(db, outcome["job_id"], extract_requirements(normalized.description, normalized.title))
+            if "@" in (normalized.description or ""):
+                # Record published application addresses at import time.
+                try:
+                    email_routes.scan_job(db, outcome["job_id"])
+                except ValueError:
+                    pass
             stored.append(outcome)
         if args.json:
             emit({"imported": stored}, True)
@@ -732,6 +798,211 @@ def cmd_outreach(args) -> int:
     raise CLIError(f"unknown outreach action: {args.action}")
 
 
+def cmd_apply(args) -> int:
+    settings, db = _db()
+    if args.action == "policy":
+        if args.policy_action == "show":
+            policy = apply_policy(db)
+            emit(policy, args.json, human="\n".join([
+                f"Mode: {policy['mode']} (enabled={policy['enabled']})",
+                f"Allowed families: {', '.join(policy['allowed_families']) or 'all (mode 1/2 only)'}",
+                f"Minimum match score: {policy['min_match_score']}",
+                f"Daily limit: {policy['daily_limit']}",
+                f"Require published email: {policy['require_published_email']}",
+                f"Signature name: {policy['signature_name'] or '— (drafts keep placeholders)'}",
+            ]))
+            return EXIT_OK
+        patch = {
+            "mode": args.mode,
+            "allowed_families": args.family,
+            "min_match_score": args.min_score,
+            "daily_limit": args.daily_limit,
+            "signature_name": args.signature_name,
+            "require_published_email": None if args.allow_unpublished is None
+            else not args.allow_unpublished,
+            "enabled": True if args.enable else None,
+        }
+        if args.disable:
+            patch = {"mode": args.mode or "approval_required", "enabled": False}
+        try:
+            policy = apply_set_policy(db, {k: v for k, v in patch.items() if v is not None},
+                                      confirm=args.confirm)
+        except ValueError as exc:
+            raise CLIError(str(exc)) from exc
+        emit(policy, args.json,
+             human=f"Apply policy: mode={policy['mode']} enabled={policy['enabled']}")
+        return EXIT_OK
+    if args.action == "check":
+        decision = apply_evaluate(db, settings, args.job_id)
+        human = "\n".join(
+            [f"{'ELIGIBLE' if decision['eligible'] else 'BLOCKED'} — family={decision['family']} "
+             f"score={decision['score']}"]
+            + [f"[{'ok' if c['ok'] else 'x '}] {c['check']}: {c['detail']}"
+               for c in decision["checks"]])
+        emit(decision, args.json, human=human)
+        return EXIT_OK if decision["eligible"] else EXIT_BLOCKED
+    if args.action == "prepare":
+        result = apply_prepare(db, settings, args.job_id)
+        if not result.get("prepared"):
+            emit(result, args.json,
+                 human=f"Not prepared: {result.get('reason')} "
+                       f"(blocking: {', '.join(result.get('blocking') or []) or 'n/a'})")
+            return EXIT_BLOCKED
+        draft = result["draft"]
+        emit(result, args.json, human="\n".join([
+            f"Application {result['application']['id']} ready ({result['application']['status']}).",
+            f"To: {draft.get('recipient_email')}",
+            f"Draft {draft['id']} ({draft['status']}), signature "
+            f"{'filled' if result['signed'] else 'still placeholders'}.",
+            "",
+            "Next: review the draft, then",
+            f"  careerpilot outreach approve {draft['id']} --confirm APPROVE",
+            f"  careerpilot apply approve {result['application']['id']} --confirm APPROVE",
+            f"  careerpilot apply send {result['application']['id']} --confirm SEND",
+        ]))
+        return EXIT_OK
+    if args.action == "approve":
+        try:
+            result = apply_approve(db, args.application_id, confirm=args.confirm)
+        except ValueError as exc:
+            raise CLIError(str(exc)) from exc
+        emit(result, args.json,
+             human=f"Application {args.application_id} approved ({result['status']}).")
+        return EXIT_OK
+    if args.action == "send":
+        try:
+            result = apply_send(db, settings, args.application_id, confirm=args.confirm,
+                                provider=args.provider)
+        except (ValueError, GmailError) as exc:
+            raise CLIError(str(exc)) from exc
+        emit(result, args.json,
+             human=f"Sent via {result['provider']}; confirmation {result['confirmation']}.")
+        return EXIT_OK
+    if args.action == "run":
+        try:
+            result = apply_queue(db, settings, confirm=args.confirm)
+        except ValueError as exc:
+            raise CLIError(str(exc)) from exc
+        emit(result, args.json, human=f"Rule-based run: {len(result['sent'])} sent, "
+                                      f"{len(result['blocked'])} blocked "
+                                      f"(of {result['candidates']} candidates).")
+        return EXIT_OK
+    raise CLIError(f"unknown apply action: {args.action}")
+
+
+def cmd_email_routes(args) -> int:
+    settings, db = _db()
+    if args.action == "scan":
+        if args.all:
+            job_ids = [row["id"] for row in db.query(
+                "SELECT id FROM job WHERE ignored = 0 ORDER BY discovered_at DESC LIMIT 500")]
+        elif args.job_id:
+            job_ids = [args.job_id]
+        else:
+            raise CLIError("Provide a job id or --all")
+        results = []
+        for job_id in job_ids:
+            try:
+                results.append(email_routes.scan_job(db, job_id))
+            except ValueError as exc:
+                results.append({"job_id": job_id, "error": str(exc)})
+        found = [r for r in results if r.get("application_route")]
+        emit({"scanned": len(results), "with_route": len(found), "results": results}, args.json,
+             human="\n".join(
+                 [f"Scanned {len(results)} posting(s); {len(found)} have a published "
+                  f"application email."]
+                 + [f"- {r['job_id']}: {r['application_route']['email']} "
+                    f"({r['application_route']['confidence']})" for r in found]))
+        return EXIT_OK
+    if args.action == "show":
+        job = db.one("SELECT id, company_name, title FROM job WHERE id = ?", (args.job_id,))
+        if not job:
+            raise CLIError(f"job not found: {args.job_id}")
+        rows = [dict(r) for r in db.query(
+            "SELECT email, confidence, verification, email_domain_ok, source_url "
+            "FROM recruiter_contact WHERE job_id = ? AND source_type = 'job posting' "
+            "ORDER BY id", (args.job_id,))]
+        if args.json:
+            emit({"job": dict(job), "routes": rows}, True)
+        elif not rows:
+            print("No published addresses recorded. Run: careerpilot email-routes scan "
+                  f"{args.job_id}")
+        else:
+            print(f"{job['title']} at {job['company_name']}")
+            for row in rows:
+                print(f"- {row['email']} [{row['confidence']}] {row['verification']} "
+                      f"domain_ok={bool(row['email_domain_ok'])}")
+        return EXIT_OK
+    raise CLIError(f"unknown email-routes action: {args.action}")
+
+
+def cmd_notify(args) -> int:
+    settings, db = _db()
+    if args.channel != "whatsapp":
+        raise CLIError(f"unknown notification channel: {args.channel}")
+    if args.action == "status":
+        state = whatsapp.status()
+        emit(state, args.json, human="\n".join([
+            f"WhatsApp: {'enabled' if state['enabled'] else 'disabled'} "
+            f"({'configured' if state['configured'] else 'missing: ' + ', '.join(state['missing'])})",
+            f"Templates: digest={state['templates']['digest'] or '—'} "
+            f"alert={state['templates']['alert'] or '—'} ({state['language']})",
+            "Transport: Meta Cloud API only; no WhatsApp Web automation.",
+        ]))
+        return EXIT_OK
+    if args.action == "send":
+        try:
+            result = whatsapp.send_template(args.kind, args.param or [], confirm=args.confirm, db=db)
+        except (ValueError, whatsapp.WhatsAppError) as exc:
+            raise CLIError(str(exc)) from exc
+        emit(result, args.json, human=f"WhatsApp {args.kind} template sent ({result['message_id']}).")
+        return EXIT_OK
+    raise CLIError(f"unknown notify action: {args.action}")
+
+
+def cmd_posts(args) -> int:
+    settings, db = _db()
+    if args.file:
+        path = Path(args.file).expanduser()
+        if not path.is_file():
+            raise CLIError(f"post file not found: {path}")
+        text = path.read_text(encoding="utf-8")
+    else:
+        text = args.text or ""
+    if not text.strip():
+        raise CLIError("Provide the post text with --text or --file.")
+    try:
+        post = hiring_posts.parse_post(text, settings=settings, source_url=args.url)
+    except ValueError as exc:
+        raise CLIError(str(exc)) from exc
+    if args.action == "parse":
+        human = "\n".join([
+            f"Title: {post.title or '— (not stated)'}",
+            f"Company: {post.company or '— (not stated)'}",
+            f"Location: {post.location or '—'} | Type: {post.employment_type or '—'} | "
+            f"Experience: {post.experience or '—'}",
+            f"Recruiter: {post.recruiter_name or '—'} | Posted: {post.posted_date or '—'}",
+            f"Application email: {post.application_email or '— (none published)'} "
+            f"[{post.confidence} confidence]",
+            f"Family: {post.family or '—'}",
+            "Notes: " + ("; ".join(post.notes) or "none"),
+            hiring_posts.UNTRUSTED_NOTE,
+        ])
+        emit(post.to_dict(), args.json, human=human)
+        return EXIT_OK
+    try:
+        result = hiring_posts.record_post(db, settings, post, actor="cli")
+    except ValueError as exc:
+        raise CLIError(str(exc)) from exc
+    route = result.get("application_route")
+    emit(result, args.json, human="\n".join([
+        f"Recorded {result['job_id']} ({result['action']}).",
+        f"Application email: {(route or {}).get('email', '— (none published)')}",
+        "Next: careerpilot jobs analyze --limit 1",
+    ]))
+    return EXIT_OK
+
+
 def cmd_gmail(args) -> int:
     settings, db = _db()
     if args.action == "status":
@@ -767,6 +1038,19 @@ def cmd_gmail(args) -> int:
         result = sync_gmail_replies(db, settings, max_threads=args.limit)
         emit(result, args.json,
              human=f"Checked {result['threads']} threads, {result['new_messages']} new messages.")
+        return EXIT_OK
+    if args.action == "alerts":
+        from .gmail.alerts import sync_alerts
+
+        result = sync_alerts(db, settings, query=args.query, limit=args.limit,
+                             dry_run=args.dry_run)
+        emit(result, args.json,
+             human="\n".join([
+                 f"Checked {result['messages']} alert message(s); {result['new_messages']} new.",
+                 f"Imported {len(result['imported'])} job(s).",
+                 f"Manual actions: {len(result['manual_actions'])}"
+                 + (" (dry run)" if result["dry_run"] else ""),
+             ]))
         return EXIT_OK
     raise CLIError(f"unknown gmail action: {args.action}")
 
@@ -998,6 +1282,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = p.add_subparsers(dest="action", required=True)
     q = sp.add_parser("list"); q.set_defaults(fn=cmd_sources)
     q = sp.add_parser("test"); q.add_argument("--kind"); q.set_defaults(fn=cmd_sources)
+    q = sp.add_parser("matrix"); _add_json_flag(q); q.set_defaults(fn=cmd_sources)
     q = sp.add_parser("feed", help="Manage candidate-supplied alert feeds")
     fq = q.add_subparsers(dest="feed_action", required=True)
     q = fq.add_parser("list"); _add_json_flag(q); q.set_defaults(fn=cmd_sources)
@@ -1097,6 +1382,56 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(q)
     q.set_defaults(fn=cmd_outreach)
 
+    p = sub.add_parser("apply", help="Email application workflow and automation policy")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("policy"); qs = q.add_subparsers(dest="policy_action", required=True)
+    qq = qs.add_parser("show"); _add_json_flag(qq); qq.set_defaults(fn=cmd_apply)
+    qq = qs.add_parser("set", help="Change the automation mode and its limits")
+    qq.add_argument("--mode", choices=list(apply_workflow.MODES))
+    qq.add_argument("--family", action="append", help="Allowed role family (repeatable)")
+    qq.add_argument("--min-score", type=float)
+    qq.add_argument("--daily-limit", type=int)
+    qq.add_argument("--signature-name", help="Public name used to sign application emails")
+    qq.add_argument("--allow-unpublished", action="store_true", default=None,
+                    help="Allow routes without a published application email (not recommended)")
+    qq.add_argument("--enable", action="store_true")
+    qq.add_argument("--disable", action="store_true")
+    qq.add_argument("--confirm", help="Required phrase for rule-based mode")
+    _add_json_flag(qq)
+    qq.set_defaults(fn=cmd_apply)
+    q = sp.add_parser("check"); q.add_argument("job_id"); _add_json_flag(q); q.set_defaults(fn=cmd_apply)
+    q = sp.add_parser("prepare"); q.add_argument("job_id"); _add_json_flag(q); q.set_defaults(fn=cmd_apply)
+    q = sp.add_parser("approve"); q.add_argument("application_id"); q.add_argument("--confirm", required=True)
+    _add_json_flag(q); q.set_defaults(fn=cmd_apply)
+    q = sp.add_parser("send"); q.add_argument("application_id"); q.add_argument("--confirm", required=True)
+    q.add_argument("--provider", choices=list(EMAIL_PROVIDERS)); _add_json_flag(q)
+    q.set_defaults(fn=cmd_apply)
+    q = sp.add_parser("run", help="Rule-based queue run"); q.add_argument("--confirm", required=True)
+    _add_json_flag(q); q.set_defaults(fn=cmd_apply)
+
+    p = sub.add_parser("email-routes", help="Published application email extraction")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("scan"); q.add_argument("job_id", nargs="?"); q.add_argument("--all", action="store_true")
+    _add_json_flag(q); q.set_defaults(fn=cmd_email_routes)
+    q = sp.add_parser("show"); q.add_argument("job_id"); _add_json_flag(q); q.set_defaults(fn=cmd_email_routes)
+
+    p = sub.add_parser("posts", help="Parse or record a candidate-supplied hiring post")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("parse", help="Read the facts a hiring post states")
+    q.add_argument("--text"); q.add_argument("--file"); q.add_argument("--url")
+    _add_json_flag(q); q.set_defaults(fn=cmd_posts)
+    q = sp.add_parser("import", help="Store a hiring post as a job and record its apply route")
+    q.add_argument("--text"); q.add_argument("--file"); q.add_argument("--url")
+    _add_json_flag(q); q.set_defaults(fn=cmd_posts)
+
+    p = sub.add_parser("notify", help="Optional notification channels")
+    sp = p.add_subparsers(dest="channel", required=True)
+    q = sp.add_parser("whatsapp"); ss = q.add_subparsers(dest="action", required=True)
+    qq = ss.add_parser("status"); _add_json_flag(qq); qq.set_defaults(fn=cmd_notify)
+    qq = ss.add_parser("send"); qq.add_argument("--kind", choices=["digest", "alert"], required=True)
+    qq.add_argument("--param", action="append"); qq.add_argument("--confirm", required=True)
+    _add_json_flag(qq); qq.set_defaults(fn=cmd_notify)
+
     p = sub.add_parser("gmail", help="Gmail OAuth connection, sending and reply sync")
     sp = p.add_subparsers(dest="action", required=True)
     q = sp.add_parser("status"); _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
@@ -1107,6 +1442,9 @@ def build_parser() -> argparse.ArgumentParser:
     q.set_defaults(fn=cmd_gmail)
     q = sp.add_parser("revoke"); _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
     q = sp.add_parser("sync"); q.add_argument("--limit", type=int, default=25); _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
+    q = sp.add_parser("alerts", help="Ingest job-alert emails (read-only)"); q.add_argument("--limit", type=int, default=20)
+    q.add_argument("--query"); q.add_argument("--dry-run", action="store_true")
+    _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
 
     p = sub.add_parser("interviews", help="Interview preparation")
     sp = p.add_subparsers(dest="action", required=True)
@@ -1128,6 +1466,11 @@ def build_parser() -> argparse.ArgumentParser:
     q = sp.add_parser("show"); _add_json_flag(q); q.set_defaults(fn=cmd_preferences)
     q = sp.add_parser("edit"); q.add_argument("--file", required=True,
                                              help="JSON file with any of: locations, roles, work_modes, experience, freshness_days")
+    _add_json_flag(q)
+    q.set_defaults(fn=cmd_preferences)
+
+    q = sp.add_parser("coverage", help="Role-family coverage; --apply merges the India-wide defaults")
+    q.add_argument("--apply", action="store_true")
     _add_json_flag(q)
     q.set_defaults(fn=cmd_preferences)
 

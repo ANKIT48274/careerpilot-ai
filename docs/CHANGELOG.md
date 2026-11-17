@@ -2,6 +2,80 @@
 
 All notable changes to CareerPilot AI.
 
+## 1.3.0 — 2026-11-17
+
+Extends CareerPilot to the v2.0 specification: India-wide coverage, published
+application-email extraction, approval-gated Gmail applications, hiring posts,
+source capability reporting and optional WhatsApp notifications. No Resume
+Harness code, schema or data was touched.
+
+### Added
+
+- **India-wide role taxonomy** (`config/roles.yaml`, `careerpilot/roles.py`):
+  7 families, 62 titles with word-boundary matching and longest-title wins, plus
+  evidence gates for SOC and IT-infrastructure families. A missing evidence item
+  is reported as a gap and blocks the application.
+- **India-wide search defaults** (`config/settings.yaml`): 28 locations covering
+  every region plus `Anywhere in India` and `Remote (India)`; 62 target roles.
+  `careerpilot preferences coverage [--apply]` reports and merges them without
+  deleting the candidate's own entries.
+- **Published application-email engine** (`careerpilot/email_routes.py`,
+  `email-routes scan|show`): extracts only addresses that literally appear in the
+  posting, classifies mailbox purpose, requires an explicit apply/resume/CV
+  instruction, checks the company domain and records source, context, confidence
+  and verification. Guessed addresses are impossible; support, sales, billing,
+  privacy and no-reply addresses are excluded.
+- **Email application workflow** (`careerpilot/apply.py`,
+  `apply policy|check|prepare|approve|send|run`): modes `draft_only`,
+  `approval_required` (default) and `rule_based`, an explicit seven-check
+  eligibility gate, signed drafts that fill only the public name, duplicate and
+  recipient-history protection, daily limits and an audit trail. Sending records
+  the Gmail message id, timestamp and confirmation evidence.
+- **Hiring-post handling** (`careerpilot/hiring_posts.py`, `posts parse|import`):
+  reads company, title, location, experience, employment type, recruiter name,
+  posted date, published application address and the instruction sentence from
+  candidate-supplied text. Missing facts stay missing; untrusted content is
+  flagged, never obeyed.
+- **Job-alert ingestion** (`careerpilot/gmail/alerts.py`, `gmail alerts`):
+  read-only Gmail search over a narrow alert query, metadata plus ≤500-character
+  snippets, public ATS links imported, restricted portals recorded as manual
+  actions, import caps and dry-run support.
+- **Source capability matrix** (`careerpilot/source_matrix.py`,
+  `sources matrix`) and `docs/SOURCES.md`: discovery, integration, alert, API,
+  apply and messaging status per source, with terms and authentication notes.
+- **WhatsApp notifications** (`careerpilot/whatsapp.py`,
+  `notify whatsapp status|send`): template-only messages through the official
+  Meta Cloud API, disabled by default, no WhatsApp Web automation.
+
+### Changed
+
+- Discovery records published application addresses at import time (manual
+  import and alert ingestion), so the workflow can evaluate them immediately.
+- `application` gains route, address, Gmail message id and confirmation evidence;
+  `gmail_message` gains a `category` (`job_alert`, `application_sent`, `reply`).
+
+### Database
+
+- Schema **v5**, additive only: four `application` columns, `gmail_message.category`
+  and two indexes. Existing rows, statuses and history are preserved.
+
+### Safety
+
+- Application emails are only sent to addresses published with an explicit
+  apply-by-email instruction.
+- No ATS submission API is used; public listing APIs are not treated as
+  application permission.
+- No scraping, login, CAPTCHA or anti-bot bypass, no portal automation, no
+  LinkedIn/Naukri messaging, no credentials, OTPs or cookies collected.
+- `rule_based` sending requires the `ENABLE AUTO APPLY` phrase, named families, a
+  daily limit and a signature name, and still needs one explicit invocation.
+
+### Testing
+
+402 tests, all offline. New suites: `test_roles.py`, `test_email_routes.py`,
+`test_apply.py`, `test_whatsapp.py`, `test_gmail_alerts.py`,
+`test_hiring_posts.py` and `test_pipeline_e2e.py` (spec cases A–R).
+
 ## 1.2.0 — 2026-11-17
 
 ### Added

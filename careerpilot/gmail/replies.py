@@ -62,10 +62,11 @@ def sync_replies(db: Database, settings, *, client: Any | None = None,
             snippet = (message.get("snippet") or "")[:500]
             db.execute(
                 "INSERT OR IGNORE INTO gmail_message(message_id, thread_id, draft_id, application_id, "
-                "direction, account, from_addr, to_addr, subject, received_at, snippet, recorded_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "direction, account, from_addr, to_addr, subject, received_at, snippet, recorded_at, "
+                "category) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (message_id, thread_id, link["draft_id"], link["application_id"], "inbound",
-                 account, sender, headers.get("to", ""), subject, received, snippet, now_iso()),
+                 account, sender, headers.get("to", ""), subject, received, snippet, now_iso(),
+                 "reply"),
             )
             if link["draft_id"]:
                 db.execute(

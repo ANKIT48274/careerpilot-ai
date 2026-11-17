@@ -1,0 +1,102 @@
+# India-first role taxonomy used by discovery gating, search and reporting.
+# Titles are matched on word boundaries; synonyms are listed explicitly so a
+# "Security Trainee" posting is not missed while "Security Guard" stays out.
+# `evidence` lists the profile evidence a family needs. A missing item is
+# reported as a gap, never filled in.
+families:
+  offsec:
+    name: "VAPT and penetration testing"
+    titles:
+      - "VAPT"
+      - "VAPT Engineer"
+      - "VAPT Intern"
+      - "Junior VAPT Engineer"
+      - "Penetration Tester"
+      - "Penetration Testing Intern"
+      - "Junior Penetration Tester"
+      - "Web Application Penetration Tester"
+      - "API Security Tester"
+      - "Network Penetration Tester"
+      - "Vulnerability Assessment Engineer"
+      - "Security Testing Engineer"
+      - "Offensive Security Engineer"
+      - "Junior Red Team Engineer"
+      - "Security Research Intern"
+      - "Security Consultant"
+    evidence: []
+
+  web_api:
+    name: "Web and API security"
+    titles:
+      - "Web Security Analyst"
+      - "Application Security Tester"
+      - "API Security Engineer"
+      - "Application Security Intern"
+      - "Product Security Analyst"
+      - "Junior Application Security Engineer"
+      - "Security Assessment Analyst"
+    evidence: []
+
+  network_security:
+    name: "Network security"
+    titles:
+      - "Network Security Engineer"
+      - "Network Security Engineer Intern"
+      - "Junior Network Security Engineer"
+      - "Network Security Analyst"
+      - "Network Vulnerability Assessment Engineer"
+      - "Infrastructure Security Analyst"
+    evidence: []
+
+  ai_security:
+    name: "AI security"
+    titles:
+      - "AI Security Intern"
+      - "AI Security Analyst"
+      - "AI Red Team Engineer"
+      - "LLM Security Research Intern"
+      - "AI Application Security Analyst"
+      - "Security Automation Engineer"
+      - "AI Security Researcher"
+    evidence: []
+
+  general_cyber:
+    name: "General cybersecurity"
+    titles:
+      - "Cybersecurity Intern"
+      - "Cybersecurity Analyst"
+      - "Security Analyst"
+      - "Cyber Security Analyst"
+      - "Junior Security Analyst"
+      - "Information Security Analyst"
+      - "Security Operations Analyst"
+      - "Security Research Associate"
+      - "Junior Security Engineer"
+      - "Cybersecurity Trainee"
+      - "Security Trainee"
+      - "Graduate Trainee Security"
+    evidence: []
+
+  soc:
+    name: "SOC and blue team"
+    titles:
+      - "SOC Analyst"
+      - "SOC Analyst L1"
+      - "SOC Intern"
+      - "Junior SOC Analyst"
+      - "Security Monitoring Analyst"
+      - "Cybersecurity Monitoring Analyst"
+      - "Threat Monitoring Analyst"
+    evidence: ["SIEM", "alert triage", "incident analysis", "log analysis"]
+
+  it_infra:
+    name: "IT infrastructure"
+    titles:
+      - "IT Infrastructure Intern"
+      - "Junior IT Support Engineer"
+      - "Network Support Engineer"
+      - "Junior System Administrator"
+      - "IT Security Support"
+      - "IT Support Engineer"
+      - "System Administrator"
+    evidence: ["Windows", "Linux", "Active Directory", "networking", "DNS"]

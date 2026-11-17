@@ -30,6 +30,7 @@ python3 scripts/careerpilot --json status
 | `careerpilot sources feed test FEED_ID [--limit N]` | Fetch sample entries |
 | `careerpilot sources feed scan FEED_ID [--limit N] [--dry-run]` | Scan one feed |
 | `careerpilot sources feed enable\|disable\|remove FEED_ID` | Manage a feed |
+| `careerpilot sources matrix [--json]` | Capability matrix for every source |
 
 ### Jobs
 
@@ -121,6 +122,7 @@ fully configured, else `none` (which refuses and leaves the draft exportable).
 | `careerpilot gmail connect [--no-browser] [--timeout N]` | Loopback + PKCE consent, then store the token (0600) |
 | `careerpilot gmail sync [--limit N]` | Check threads CareerPilot sent into for replies |
 | `careerpilot gmail revoke` | Revoke at Google and delete the local token |
+| `careerpilot gmail alerts [--limit N] [--query Q] [--dry-run]` | Ingest job-alert emails read-only |
 
 No secret, token or authorization code is printed. `gmail connect` requires
 `CAREERPILOT_GMAIL_CLIENT_FILE` (Desktop-app client JSON) and refuses a Web
@@ -133,6 +135,45 @@ approved draft with a recipient, and no unresolved `{{PLACEHOLDER}}` tokens.
 | --- | --- |
 | `careerpilot preferences show [--json]` | Print locations, roles, modes, experience, freshness |
 | `careerpilot preferences edit --file prefs.json` | Merge and validate a JSON preference patch |
+| `careerpilot preferences coverage [--apply] [--json]` | Role-family coverage; `--apply` merges the India-wide defaults |
+
+### Published application routes
+
+| Command | Purpose |
+| --- | --- |
+| `careerpilot email-routes scan JOB_ID \| --all [--json]` | Extract and record published addresses |
+| `careerpilot email-routes show JOB_ID [--json]` | Addresses recorded with confidence and verification |
+
+Only addresses that literally appear in the posting are recorded. An address is
+an application route only when the surrounding text contains an explicit
+apply/send-resume instruction; otherwise it is stored as a mention without an
+instruction and cannot be used for sending.
+
+### Email application workflow
+
+| Command | Purpose |
+| --- | --- |
+| `careerpilot apply policy show [--json]` | Current mode, families, score floor, limit, signature |
+| `careerpilot apply policy set [--mode] [--family] [--min-score] [--daily-limit] [--signature-name] [--allow-unpublished] [--enable\|--disable] [--confirm PHRASE]` | Change the policy |
+| `careerpilot apply check JOB_ID [--json]` | Eligibility with every check and reason (exit 3 when blocked) |
+| `careerpilot apply prepare JOB_ID [--json]` | Create the application and its email draft |
+| `careerpilot apply approve APP_ID --confirm APPROVE` | Approve one application |
+| `careerpilot apply send APP_ID --confirm SEND [--provider]` | Send one approved application |
+| `careerpilot apply run --confirm SEND [--json]` | Rule-based queue run (mode 3 only) |
+
+### Hiring posts
+
+| Command | Purpose |
+| --- | --- |
+| `careerpilot posts parse (--text TEXT \| --file FILE) [--url URL]` | Read the facts a candidate-supplied post states |
+| `careerpilot posts import (--text TEXT \| --file FILE) [--url URL]` | Store it as a job and record its apply route |
+
+### Notifications
+
+| Command | Purpose |
+| --- | --- |
+| `careerpilot notify whatsapp status [--json]` | Enabled/configured state, templates, transport |
+| `careerpilot notify whatsapp send --kind digest\|alert [--param VALUE] --confirm SEND` | Send one approved template |
 
 ### Interviews, skills, reports, profile
 

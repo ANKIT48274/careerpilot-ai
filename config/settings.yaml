@@ -6,26 +6,102 @@ app:
   timezone: "Asia/Kolkata"
 
 search:
+  # India-only coverage: representative cities across every region plus
+  # "Anywhere in India" and India-eligible remote. Listings are not restricted
+  # to the first entries; the search matcher treats "Anywhere in India" as all
+  # of India. International search stays disabled.
   locations:
     - {label: "Indore, Madhya Pradesh, India", city: "Indore", region: "Madhya Pradesh", country: "India", priority: 1}
-    - {label: "Remote", city: null, region: null, country: null, remote: true, priority: 2}
-    - {label: "Ahmedabad, Gujarat, India", city: "Ahmedabad", region: "Gujarat", country: "India", priority: 3}
-    - {label: "Anywhere in India", city: null, region: null, country: "India", priority: 4}
-    - {label: "Bangalore, Karnataka, India", city: "Bengaluru", region: "Karnataka", country: "India", priority: 5}
+    - {label: "Anywhere in India", city: null, region: null, country: "India", priority: 2}
+    - {label: "Remote (India)", city: null, region: null, country: "India", remote: true, priority: 3}
+    - {label: "Ahmedabad, Gujarat, India", city: "Ahmedabad", region: "Gujarat", country: "India", priority: 4}
+    - {label: "Bengaluru, Karnataka, India", city: "Bengaluru", region: "Karnataka", country: "India", priority: 5}
     - {label: "Pune, Maharashtra, India", city: "Pune", region: "Maharashtra", country: "India", priority: 6}
     - {label: "Mumbai, Maharashtra, India", city: "Mumbai", region: "Maharashtra", country: "India", priority: 7}
     - {label: "Hyderabad, Telangana, India", city: "Hyderabad", region: "Telangana", country: "India", priority: 8}
     - {label: "Delhi NCR, India", city: "Delhi", region: "Delhi NCR", country: "India", priority: 9}
+    - {label: "Chennai, Tamil Nadu, India", city: "Chennai", region: "Tamil Nadu", country: "India", priority: 10}
+    - {label: "Kolkata, West Bengal, India", city: "Kolkata", region: "West Bengal", country: "India", priority: 11}
+    - {label: "Noida, Uttar Pradesh, India", city: "Noida", region: "Uttar Pradesh", country: "India", priority: 12}
+    - {label: "Gurugram, Haryana, India", city: "Gurugram", region: "Haryana", country: "India", priority: 13}
+    - {label: "Jaipur, Rajasthan, India", city: "Jaipur", region: "Rajasthan", country: "India", priority: 14}
+    - {label: "Chandigarh, India", city: "Chandigarh", region: "Chandigarh", country: "India", priority: 15}
+    - {label: "Kochi, Kerala, India", city: "Kochi", region: "Kerala", country: "India", priority: 16}
+    - {label: "Coimbatore, Tamil Nadu, India", city: "Coimbatore", region: "Tamil Nadu", country: "India", priority: 17}
+    - {label: "Bhubaneswar, Odisha, India", city: "Bhubaneswar", region: "Odisha", country: "India", priority: 18}
+    - {label: "Thiruvananthapuram, Kerala, India", city: "Thiruvananthapuram", region: "Kerala", country: "India", priority: 19}
+    - {label: "Nagpur, Maharashtra, India", city: "Nagpur", region: "Maharashtra", country: "India", priority: 20}
+    - {label: "Bhopal, Madhya Pradesh, India", city: "Bhopal", region: "Madhya Pradesh", country: "India", priority: 21}
+    - {label: "Lucknow, Uttar Pradesh, India", city: "Lucknow", region: "Uttar Pradesh", country: "India", priority: 22}
+    - {label: "Dehradun, Uttarakhand, India", city: "Dehradun", region: "Uttarakhand", country: "India", priority: 23}
+    - {label: "Guwahati, Assam, India", city: "Guwahati", region: "Assam", country: "India", priority: 24}
+    - {label: "Visakhapatnam, Andhra Pradesh, India", city: "Visakhapatnam", region: "Andhra Pradesh", country: "India", priority: 25}
+    - {label: "Vadodara, Gujarat, India", city: "Vadodara", region: "Gujarat", country: "India", priority: 26}
+    - {label: "Surat, Gujarat, India", city: "Surat", region: "Gujarat", country: "India", priority: 27}
+    - {label: "Mysuru, Karnataka, India", city: "Mysuru", region: "Karnataka", country: "India", priority: 28}
   roles:
+    - "VAPT"
     - "VAPT Engineer"
+    - "VAPT Intern"
+    - "Junior VAPT Engineer"
     - "Penetration Tester"
+    - "Penetration Testing Intern"
+    - "Junior Penetration Tester"
+    - "Web Application Penetration Tester"
+    - "API Security Tester"
+    - "Network Penetration Tester"
+    - "Vulnerability Assessment Engineer"
+    - "Security Testing Engineer"
+    - "Offensive Security Engineer"
+    - "Junior Red Team Engineer"
+    - "Security Research Intern"
+    - "Security Consultant"
+    - "Web Security Analyst"
+    - "Application Security Tester"
+    - "API Security Engineer"
+    - "Application Security Intern"
+    - "Product Security Analyst"
+    - "Junior Application Security Engineer"
+    - "Security Assessment Analyst"
     - "Network Security Engineer"
-    - "AI Security Engineer"
+    - "Network Security Engineer Intern"
+    - "Junior Network Security Engineer"
+    - "Network Security Analyst"
+    - "Network Vulnerability Assessment Engineer"
+    - "Infrastructure Security Analyst"
+    - "AI Security Intern"
+    - "AI Security Analyst"
     - "AI Red Team Engineer"
-    - "Network Engineer"
-    - "SOC Analyst L1"
+    - "LLM Security Research Intern"
+    - "AI Application Security Analyst"
+    - "Security Automation Engineer"
+    - "AI Security Researcher"
+    - "Cybersecurity Intern"
+    - "Cybersecurity Analyst"
     - "Security Analyst"
-    - "IT Infrastructure Engineer"
+    - "Cyber Security Analyst"
+    - "Junior Security Analyst"
+    - "Information Security Analyst"
+    - "Security Operations Analyst"
+    - "Security Research Associate"
+    - "Junior Security Engineer"
+    - "Cybersecurity Trainee"
+    - "Security Trainee"
+    - "Graduate Trainee Security"
+    - "SOC Analyst"
+    - "SOC Analyst L1"
+    - "SOC Intern"
+    - "Junior SOC Analyst"
+    - "Security Monitoring Analyst"
+    - "Cybersecurity Monitoring Analyst"
+    - "Threat Monitoring Analyst"
+    - "IT Infrastructure Intern"
+    - "Junior IT Support Engineer"
+    - "Network Support Engineer"
+    - "Junior System Administrator"
+    - "IT Security Support"
+    - "IT Support Engineer"
+    - "System Administrator"
   work_modes: ["onsite", "hybrid", "remote"]
   experience:
     primary_labels: ["fresher", "graduate trainee", "entry-level", "junior", "associate", "soc l1"]

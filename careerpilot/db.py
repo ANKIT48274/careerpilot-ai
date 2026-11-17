@@ -394,7 +394,19 @@ CREATE INDEX IF NOT EXISTS idx_gmail_thread ON gmail_message(thread_id);
 CREATE INDEX IF NOT EXISTS idx_gmail_draft ON gmail_message(draft_id);
 """
 
-MIGRATIONS: dict[int, str] = {1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4}
+SCHEMA_V5 = """
+ALTER TABLE application ADD COLUMN application_route TEXT;
+ALTER TABLE application ADD COLUMN application_email TEXT;
+ALTER TABLE application ADD COLUMN gmail_message_id TEXT;
+ALTER TABLE application ADD COLUMN confirmation_evidence TEXT;
+ALTER TABLE gmail_message ADD COLUMN category TEXT;
+CREATE INDEX IF NOT EXISTS idx_app_email ON application(application_email);
+CREATE INDEX IF NOT EXISTS idx_gmail_category ON gmail_message(category);
+"""
+
+MIGRATIONS: dict[int, str] = {
+    1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4, 5: SCHEMA_V5,
+}
 LATEST_VERSION = max(MIGRATIONS)
 
 

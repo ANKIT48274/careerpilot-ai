@@ -116,3 +116,13 @@ Restricted hosts are refused before any request is made.
 - No crawling of paginated search results on restricted platforms.
 - Job descriptions are sanitised; instruction-like text is flagged and never
   executed.
+
+## Per-source capability matrix
+
+This page describes the connectors. For the full, honest picture of every source
+CareerPilot knows about — what is automated, what is read-only, what needs a
+manual action and what is not attempted — see [SOURCES.md](SOURCES.md) or run:
+
+```bash
+python3 scripts/careerpilot sources matrix
+```

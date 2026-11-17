@@ -4,8 +4,9 @@ SQLite database at `$CAREERPILOT_DATA_DIR/careerpilot.db`. All access goes
 through parameterised `sqlite3` calls. Foreign keys are enabled and every
 connection uses a busy timeout.
 
-Schema version: **4**. Migrations are recorded in `schema_migrations` and applied
-idempotently by `Database.initialize()`.
+Schema version: **5**. Migrations are recorded in `schema_migrations` and applied
+idempotently by `Database.initialize()`. Every migration is additive: no column
+is dropped or rewritten, and existing statuses are preserved.
 
 ## Entity relationships
 
@@ -115,6 +116,15 @@ One per job (`job_id` unique).
 `submission_confirmation`, `status`, `next_follow_up`, `notes`, `created_at`,
 `updated_at`.
 
+Added in v5:
+
+| Column | Notes |
+| --- | --- |
+| `application_route` | `email` when the application goes to a published address |
+| `application_email` | The exact published address used, indexed |
+| `gmail_message_id` | Gmail message id recorded on a successful send |
+| `confirmation_evidence` | Human-readable confirmation, e.g. `Sent to careers@… via gmail_api` |
+
 ### `application_event`
 
 Append-only history: `application_id`, `at`, `kind`, `note`.
@@ -160,6 +170,7 @@ beyond the headers needed to link a reply are stored.
 | `account` | Connected Gmail account that observed the message |
 | `from_addr`, `to_addr`, `subject`, `received_at` | Header metadata |
 | `snippet` | Short preview from the Gmail API, capped at 500 characters |
+| `category` | `job_alert`, `application_sent` or `reply` (v5, indexed) |
 | `recorded_at` | ISO timestamp |
 
 ### `interview`
