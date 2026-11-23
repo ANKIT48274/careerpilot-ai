@@ -299,12 +299,18 @@ class TestBrowserHelpers:
 class TestAddressAnswers:
     def test_address_falls_back_to_a_real_place_never_a_street(self):
         contact = {"city": "Indore", "state": "Madhya Pradesh", "country": "India"}
-        assert answer_for("Address*", contact, {}) == "Indore, Madhya Pradesh, India"
+        assert answer_for("Address*", contact, {}) == "Indore, India"
         assert answer_for("Street address", {"address": "12 Real Road"}, {}) == "12 Real Road"
 
     def test_unanswered_question_returns_nothing(self):
         assert answer_for("Total years of experience in cybersecurity", {}, {}) is None
         assert answer_for("Expected CTC", {}, {"expected_ctc": "1.5 lakh"}) == "1.5 lakh"
+
+    def test_workable_style_wording_is_understood(self):
+        answers = {"expected_ctc": "1.5 lakh", "current_ctc": "1.5 lakh"}
+        assert answer_for("Please mention your expected annual CTC (LPA)", {}, answers) == "1.5 lakh"
+        assert answer_for("What is your Current CTC (LPA)?", {}, answers) == "1.5 lakh"
+        assert answer_for("Please mention your current notice period.", {}, {}) is None
 
     def test_country_is_never_guessed(self):
         assert answer_for("Country", {}, {}) is None

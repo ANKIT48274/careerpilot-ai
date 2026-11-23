@@ -89,11 +89,16 @@ CONFIRM_PHRASES = (
 
 CAPTCHA_MARKERS = (
     'iframe[title*="challenge" i]',
+    'iframe[src*="challenges.cloudflare.com"]',
+    'iframe[src*="turnstile"]',
     'iframe[src*="recaptcha"][src*="bframe"]',
     'iframe[src*="hcaptcha"][title*="challenge" i]',
     "#challenge-stage",
     "div.h-captcha iframe",
 )
+
+HUMAN_CHECK_TEXT = ("verify you are human", "i'm not a robot", "i am not a robot",
+                    "confirm you are human")
 
 CLOSED_MARKERS = (
     "job you are looking for is no longer open",
@@ -177,16 +182,18 @@ def _norm(text: str) -> str:
 
 QUESTIONS = (
     # (answer key, label patterns)
+    ("summary", (r"\bsummary\b", r"professional summary", r"about you")),
     ("linkedin", (r"\blinkedin\b",)),
     ("github", (r"\bgithub\b",)),
     ("portfolio", (r"\bportfolio\b", r"personal website", r"personal site")),
     ("website", (r"\bwebsite\b", r"\bblog\b")),
     ("current_company", (r"current company", r"present company", r"current employer")),
-    ("current_ctc", (r"current ctc", r"current salary", r"current compensation",
-                     r"current package")),
-    ("expected_ctc", (r"expected ctc", r"expected salary", r"salary expectation",
-                      r"expected package")),
-    ("notice_period", (r"notice period",)),
+    ("current_ctc", (r"current\s+(?:annual\s+)?(?:ctc|salary|compensation|package)",
+                     r"annual ctc")),
+    ("expected_ctc", (r"expected\s+(?:annual\s+)?(?:ctc|salary|compensation|package)",
+                      r"salary expectation", r"ctc expectation")),
+    ("notice_period", (r"notice period", r"earliest availability",
+                       r"availability to join", r"when can you (?:join|start)")),
     ("years_experience", (r"years of experience", r"year of experience",
                           r"total experience", r"experience in years",
                           r"how many years")),
@@ -234,8 +241,9 @@ def answer_for(label: str, contact: dict[str, str],
     if re.search(r"\baddress\b|street", text):
         value = contact.get("address") or contact.get("mailing_address")
         if not value:
-            # City/state/country is a real location; a street line is never invented.
-            parts = [contact.get("city"), contact.get("state"), contact.get("country")]
+            # A real place, never an invented street line. City + country stays
+            # clean inside place-picker widgets that re-render the region.
+            parts = [contact.get("city") or contact.get("state"), contact.get("country")]
             value = ", ".join(part for part in parts if part)
         return value or None
     return None
@@ -298,6 +306,7 @@ el => {
         id: el.id || '',
         name: el.getAttribute('name') || '',
         required: !!el.required || el.getAttribute('aria-required') === 'true',
+        aria_hidden: el.getAttribute('aria-hidden') === 'true',
         value: (el.value || '').trim().slice(0, 80),
         visible: !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length),
         accept: el.getAttribute('accept') || '',
@@ -311,6 +320,12 @@ def _field_info(element) -> dict[str, Any]:
 
 
 def _fillable_fields(page) -> list[tuple[Any, dict[str, Any]]]:
+    """Visible controls a person could actually type into.
+
+    Composite widgets (Workable's address box) keep hidden sub-inputs marked
+    ``aria-hidden`` and ``tabindex=-1``; driving those corrupts the widget, so
+    they are left alone.
+    """
     out: list[tuple[Any, dict[str, Any]]] = []
     for element in page.query_selector_all("input, textarea, select"):
         try:
@@ -320,7 +335,7 @@ def _fillable_fields(page) -> list[tuple[Any, dict[str, Any]]]:
         if info["type"] in {"hidden", "submit", "button", "search", "checkbox",
                             "radio", "file"}:
             continue
-        if not info["visible"]:
+        if not info["visible"] or info["aria_hidden"]:
             continue
         out.append((element, info))
     return out
@@ -338,8 +353,24 @@ def _set_value(element, info: dict[str, Any], value: str) -> bool:
                     element.select_option(value=option["value"])
                     return True
             return False
-        element.fill(value)
-        return True
+        # Some widgets pre-fill a guess (Workable seeds the address box from
+        # geolocation, and can land it a second after the form opens), so a
+        # plain fill appends instead of replacing. Clear, type, verify, retry.
+        for attempt in range(3):
+            try:
+                element.click()
+                element.press("Control+a")
+                element.press("Delete")
+                element.type(value, delay=15)
+            except Exception:  # noqa: BLE001 - fall back to a plain fill
+                element.fill(value)
+            try:
+                if _norm(element.input_value()) == _norm(value):
+                    return True
+            except Exception:  # noqa: BLE001 - detached or masked field
+                return True
+            element.page.wait_for_timeout(700)
+        return False
     except Exception:  # noqa: BLE001 - one field must not abort the form
         return False
 
@@ -431,6 +462,40 @@ def _captcha_visible(page) -> str | None:
     return None
 
 
+def _human_check(page) -> str | None:
+    """A human-verification widget the candidate has to tick by hand.
+
+    It is never clicked, solved or tricked: the attempt stops here so the
+    candidate can finish the last step themselves.
+    """
+    for selector in CAPTCHA_MARKERS:
+        try:
+            locator = page.locator(selector)
+            for index in range(min(locator.count(), 4)):
+                if locator.nth(index).is_visible():
+                    return "captcha"
+        except Exception:  # noqa: BLE001
+            continue
+    # Workable keeps an empty, zero-height Turnstile placeholder until the
+    # submit click; a rendered widget has real height.
+    try:
+        widget = page.locator("[class*=turnstile]").first
+        if widget.count():
+            box = widget.bounding_box()
+            if box and box.get("height", 0) >= 40 and box.get("width", 0) >= 100:
+                return "turnstile"
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        body = _norm(page.evaluate("() => document.body ? document.body.innerText : ''"))
+    except Exception:  # noqa: BLE001
+        return None
+    for phrase in HUMAN_CHECK_TEXT:
+        if phrase in body:
+            return phrase
+    return None
+
+
 def _confirmation(page) -> str | None:
     try:
         url = str(page.url or "")
@@ -454,7 +519,7 @@ def _wait_for_result(page, timeout_ms: int = 45000) -> tuple[str, str | None]:
             return "confirmed", phrase
         if _security_code_fields(page):
             return "code", None
-        if _captcha_visible(page):
+        if _captcha_visible(page) or _human_check(page):
             return "captcha", None
         page.wait_for_timeout(500)
         waited += 500
@@ -720,10 +785,15 @@ def _note_unanswered(outcome: FormOutcome, label: str) -> None:
         outcome.unanswered.append(text)
 
 
+def _is_address_field(info: dict[str, Any]) -> bool:
+    text = _norm(f"{info.get('label', '')} {info.get('name', '')} {info.get('id', '')}")
+    return bool(re.search(r"\baddress\b", text))
+
+
 def _fill_standard(page, contact, answers, outcome) -> None:
     """Every visible text control that has a real label."""
     for element, info in _fillable_fields(page):
-        if info["value"]:
+        if info["value"] and not _is_address_field(info):
             continue
         label = info["label"] or info["name"] or info["id"]
         if is_optional_by_design(label):
@@ -994,6 +1064,15 @@ def fill_and_maybe_submit(url: str, *, contact: dict[str, str],
             _save_audit(audit_dir, outcome.to_dict())
             return outcome
 
+        human = _human_check(page)
+        if human:
+            outcome.status = "blocked"
+            outcome.reason = ("human verification (Cloudflare Turnstile) must be ticked by hand; "
+                              "the form was filled but not submitted")
+            outcome.screenshots.append(_screenshot(page, audit_dir, "human-check") or "")
+            _save_audit(audit_dir, outcome.to_dict())
+            return outcome
+
         if not _submit_click(page):
             outcome.status = "blocked"
             outcome.reason = "submit button not found"
@@ -1033,7 +1112,13 @@ def fill_and_maybe_submit(url: str, *, contact: dict[str, str],
         if after:
             outcome.screenshots.append(after)
 
-        if state == "captcha" and not confirmation:
+        human = None if confirmation else _human_check(page)
+        if human and not confirmation:
+            # Cloudflare Turnstile arrives only after the click on some boards.
+            outcome.status = "blocked"
+            outcome.reason = ("human verification (Cloudflare Turnstile) must be ticked by hand; "
+                              "the form was filled but not submitted")
+        elif state == "captcha" and not confirmation:
             outcome.status = "blocked"
             outcome.reason = "captcha challenge appeared; not bypassed"
         elif confirmation:

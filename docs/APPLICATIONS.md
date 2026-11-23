@@ -207,7 +207,10 @@ What it does with the form:
 
 A CAPTCHA challenge is never solved, farmed or bypassed: the attempt is marked
 blocked and the job is listed in the daily message so the candidate can finish
-it by hand. `apply.ats.submit: false` fills the form and stops without clicking
+it by hand. Workable puts a Cloudflare Turnstile checkbox in front of submit
+(zero height until the click, then a rendered widget), so a Workable form is
+filled and verified but never submitted — the attempt reports "human
+verification must be ticked by hand" instead of failing silently. `apply.ats.submit: false` fills the form and stops without clicking
 submit.
 
 ### What is not automated
