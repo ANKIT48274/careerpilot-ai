@@ -97,6 +97,66 @@ class TestDailyAutoApply:
         assert "gmail" in data["reason"]
 
 
+class TestDailyAtsApply:
+    """The ATS step must reach the policy check, not die on a missing import."""
+
+    def test_skipped_when_no_rule_based_policy(self, db, settings):
+        from careerpilot.scheduler import _run_ats_apply
+
+        data = _run_ats_apply(db, settings)
+        assert data["status"] == "skipped"
+        assert "rule_based" in data["reason"]
+
+    def test_switch_off_never_opens_a_form(self, db, settings, monkeypatch):
+        from careerpilot.scheduler import _run_ats_apply
+
+        settings.settings.setdefault("apply", {}).setdefault("ats", {})["enabled"] = False
+        monkeypatch.setattr("careerpilot.ats.run",
+                            lambda *a, **k: pytest.fail("ats.run must not run when off"))
+        data = _run_ats_apply(db, settings)
+        assert data["status"] == "skipped"
+        assert "enabled" in data["reason"]
+
+    def test_enabled_policy_runs_the_queue_with_send(self, db, settings, monkeypatch):
+        from careerpilot.apply import set_policy
+        from careerpilot.scheduler import _run_ats_apply
+
+        set_policy(db, {
+            "mode": "rule_based", "enabled": True,
+            "allowed_families": ["offsec"], "signature_name": "Test Candidate",
+        }, confirm="ENABLE AUTO APPLY")
+        settings.settings.setdefault("apply", {}).setdefault("ats", {}).update(
+            {"enabled": True, "submit": True})
+        seen = {}
+
+        def fake_run(db_, settings_, *, submit=None, confirm=None, limit=None, **kwargs):
+            seen.update({"submit": submit, "confirm": confirm, "limit": limit})
+            return {"attempted": 1, "submitted": 1, "blocked": 0}
+
+        monkeypatch.setattr("careerpilot.ats.run", fake_run)
+        data = _run_ats_apply(db, settings)
+        assert seen["submit"] is True
+        assert seen["confirm"] == "SEND"
+        assert data["status"] == "ok"
+        assert data["submitted"] == 1
+
+    def test_failure_is_reported_not_raised(self, db, settings, monkeypatch):
+        from careerpilot.apply import set_policy
+        from careerpilot.scheduler import _run_ats_apply
+
+        set_policy(db, {
+            "mode": "rule_based", "enabled": True,
+            "allowed_families": ["offsec"], "signature_name": "Test Candidate",
+        }, confirm="ENABLE AUTO APPLY")
+        settings.settings.setdefault("apply", {}).setdefault("ats", {}).update(
+            {"enabled": True, "submit": True})
+        monkeypatch.setattr("careerpilot.ats.run",
+                            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("browser crashed")))
+        data = _run_ats_apply(db, settings)
+        assert data["status"] == "error"
+        assert "browser crashed" in data["reason"]
+
+
 class TestDailyAlertIngestion:
     def test_skipped_when_gmail_is_not_connected(self, db, settings):
         from careerpilot.scheduler import _ingest_alerts

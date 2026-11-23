@@ -138,6 +138,7 @@ def _run_ats_apply(db: Database, settings) -> dict[str, Any]:
     question stops that job and it is reported back to the candidate instead.
     """
     from . import ats
+    from .apply import get_policy
 
     config = ats.ats_config(settings)
     if not config["enabled"]:
