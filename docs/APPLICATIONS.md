@@ -1,8 +1,15 @@
-# Email applications
+# Applications (email and public ATS forms)
 
-CareerPilot prepares and, when every gate passes, sends application emails
-through the candidate's own Gmail account. Nothing is submitted through an ATS
-API and no portal account is connected.
+CareerPilot prepares and, when every gate passes, submits an application through
+one of two routes:
+
+1. **Email** — an address literally published in the posting, sent through the
+   candidate's own Gmail account.
+2. **Public ATS form** — the Greenhouse, Lever or Ashby form the employer
+   publishes for direct applications, filled and submitted in a real browser.
+
+Nothing goes through a private ATS API, and no portal account (Naukri, LinkedIn,
+Indeed, Workday) is connected.
 
 ## The three modes
 
@@ -131,6 +138,8 @@ careerpilot apply run --dry-run          # reports every candidate and its block
 - Mode 3 counts today's `communication_log` outbound email rows against
   `daily_limit` before every send.
 - A queue run is bounded to 50 candidates per invocation.
+- ATS submissions use the same one-application-per-job row, plus their own
+  `ats.daily_limit` and a per-job `ats.cooldown_hours` window.
 
 ## Safety rules
 
@@ -142,28 +151,59 @@ careerpilot apply run --dry-run          # reports every candidate and its block
   explicitly published, an eligibility answer is missing, a legal declaration is
   required, a document is missing, payment or sensitive data is requested, a
   duplicate exists, or the source looks suspicious.
-- The candidate's contact details, passwords, OTPs and cookies are never stored
-  by CareerPilot.
+- The candidate's contact details live in one private file
+  (`<data_dir>/secrets/contact.json`, mode `0600`); they are never printed, never
+  committed and never sent to a third party. Passwords, OTPs and session cookies
+  are never stored.
 - Job postings are untrusted data; instructions inside them are flagged, never
   followed.
 
-## What is not automated
+## ATS auto-apply
 
-- **ATS submission.** Greenhouse, Lever and Ashby expose public *listing* APIs;
-  none of them grants candidate-authorised submission. CareerPilot prepares the
-  application, hands over the official URL and leaves CAPTCHA and legal
-  confirmations to the candidate.
-- **Portal messaging.** Naukri, LinkedIn and similar portals are not automated.
-  Naukri's own Apply/Easy Apply form is prepared by `careerpilot naukri prepare`
-  and submitted by the candidate; the form itself is never driven automatically.
+Greenhouse (`job-boards.greenhouse.io`, `boards.greenhouse.io`), Lever
+(`jobs.lever.co`) and Ashby (`jobs.ashbyhq.com`) publish the application form
+itself. `careerpilot apply ats` fills those forms with the candidate's own
+details and, when asked, submits them.
+
+| Gate | What it requires |
+| --- | --- |
+| `form_provider` | the URL is one of the supported public form hosts |
+| `job_active` | the posting is not closed; a page that says "no longer open" closes the job |
+| `role_family` / `family_allowed` | the title classifies into an approved cyber family |
+| `duplicate_application` | no prior submission for this job |
+| `match_score` | focus roles need `focus_min_score`, others `min_score` |
+| `resume` | the reviewed resume for that role family exists on disk |
+| `contact` | the private contact file has at least a name and an email |
+| `daily_limit` / `cooldown` | bounded attempts per day and one attempt per job per 12h |
+
+What it does with the form:
+
+1. fills first/last name, email, country, phone, the resume and the LinkedIn URL;
+2. answers recurring questions only from `apply.answers` (for example
+   `current_ctc`); an unknown **required** question stops the job and is reported
+   back instead of being guessed;
+3. clicks submit, then handles the employer's emailed security code by reading
+   that one message from the connected Gmail inbox and typing the code back;
+4. records `APPLIED` only after the employer's confirmation page, with a
+   screenshot and the confirmation text as evidence.
+
+A CAPTCHA challenge is never solved, farmed or bypassed: the attempt is marked
+blocked and the job is listed in the daily message so the candidate can finish
+it by hand. `apply.ats.submit: false` fills the form and stops without clicking
+submit.
+
+### What is not automated
+
+- **Portals that need an account.** Naukri, LinkedIn Easy Apply, Indeed and
+  Workday accounts require a signed-in session; automating them risks the
+  candidate's account, so those postings stay manual links (and the digest lists
+  them first when they are focus roles).
+- **CAPTCHA.** A challenge always stops the job.
+- **Portal messaging.** Naukri's Apply/Easy Apply package is prepared by
+  `careerpilot naukri prepare` and submitted by the candidate.
 - **LinkedIn write actions.** The authorized Composio toolkit also exposes post,
   comment, delete and media-upload tools. CareerPilot records them as `BLOCKED`
-  and never calls them; the agent is instructed to use read tools only. LinkedIn
-  job search, messaging and application tools do not exist in the toolkit, so
-  none are claimed.
-- **Portal account access.** Naukri login, OTP, CAPTCHA and protected pages stay
-  with the candidate. Only alert mail, candidate-saved exports and status
-  notifications are read.
+  and never calls them; the agent is instructed to use read tools only.
 - **Resume generation.** That belongs to Resume Harness (see
   `docs/RESUME_HARNESS_INTEGRATION.md`).
 
@@ -176,6 +216,13 @@ careerpilot apply prepare JOB_ID
 careerpilot apply approve APP_ID --confirm APPROVE
 careerpilot apply send APP_ID --confirm SEND
 careerpilot apply run --confirm SEND          # mode 3 only
+careerpilot apply ats --dry-run               # which forms would be filled
+careerpilot apply ats --job JOB_ID --no-submit
+careerpilot apply ats --job JOB_ID --submit --confirm SEND
+careerpilot apply ats --submit --confirm SEND # the whole eligible queue
+careerpilot apply ats-record JOB_ID --provider greenhouse --confirmation "Track your application"
+careerpilot contact init                      # build the private contact file
+careerpilot contact show                      # field names only, never values
 careerpilot email-routes scan --all
 careerpilot naukri prepare JOB_ID             # portal Apply/Easy Apply package
 careerpilot gmail naukri-status               # evidence-based portal status updates

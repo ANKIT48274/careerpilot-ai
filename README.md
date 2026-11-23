@@ -51,10 +51,12 @@ is a documented, read-only CLI projection plus a manual job-packet handoff.
 
 - Local-only by default: the dashboard binds to `127.0.0.1`, data lives outside
   the source tree, files are created with private permissions.
-- No application is submitted through an ATS API, and no portal account is
-  connected. Outreach defaults to `draft_only`; email applications default to
-  `approval_required`, which needs an approved draft, an approved application and
-  an explicit `SEND` confirmation. Both a provider and
+- No application is submitted through a private ATS API, and no portal account
+  is connected. Public Greenhouse, Lever and Ashby forms can be filled and
+  submitted in a real browser; an unknown required question or a CAPTCHA stops
+  that job instead of guessing. Outreach defaults to `draft_only`; email
+  applications default to `approval_required`, which needs an approved draft, an
+  approved application and an explicit `SEND` confirmation. Both a provider and
   `CAREERPILOT_GMAIL_SEND_ENABLED=true` (or SMTP credentials) are required.
 - Applications go only to addresses published in the posting. Nothing is
   guessed, and no bulk or unsolicited mail is possible: `job_id` is unique,
@@ -193,14 +195,15 @@ Version 2.0.0, database schema v5. Discovery, matching, tracking, outreach
 drafts, reporting, backup, the dashboard, application preparation,
 published-email extraction, email applications, job-alert parsing, the
 connection matrix and the Resume Harness headless handoff are implemented and
-covered by **480 offline tests**.
+covered by **700+ offline tests**.
 
 Gmail OAuth, approval-gated sending, reply detection and job-alert ingestion are
 implemented; the live connection still needs your Desktop-app OAuth client and
 consent. WhatsApp notifications are implemented but disabled until a Meta app
 and approved templates exist. The scheduler and rule-based sending are disabled
-until you explicitly enable them. No ATS submission, portal automation or
-LinkedIn/Naukri messaging exists by design.
+until you explicitly enable them. Public ATS forms (Greenhouse, Lever, Ashby)
+can be filled and submitted; Naukri, LinkedIn Easy Apply and Indeed need a
+signed-in account and stay manual by design.
 
 Run `careerpilot connections` for the honest per-platform state and see
 [REQUIRED_USER_ACTIONS.md](docs/REQUIRED_USER_ACTIONS.md) for the one-time

@@ -404,8 +404,29 @@ CREATE INDEX IF NOT EXISTS idx_app_email ON application(application_email);
 CREATE INDEX IF NOT EXISTS idx_gmail_category ON gmail_message(category);
 """
 
+SCHEMA_V6 = """
+CREATE TABLE IF NOT EXISTS ats_attempt (
+    id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL REFERENCES job(id) ON DELETE CASCADE,
+    application_id TEXT REFERENCES application(id) ON DELETE SET NULL,
+    provider TEXT NOT NULL,
+    url TEXT NOT NULL,
+    status TEXT NOT NULL,
+    reason TEXT,
+    fields_json TEXT,
+    unanswered_json TEXT,
+    confirmation TEXT,
+    screenshot_path TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ats_job ON ats_attempt(job_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_ats_status ON ats_attempt(status, created_at);
+"""
+
 MIGRATIONS: dict[int, str] = {
     1: SCHEMA_V1, 2: SCHEMA_V2, 3: SCHEMA_V3, 4: SCHEMA_V4, 5: SCHEMA_V5,
+    6: SCHEMA_V6,
 }
 LATEST_VERSION = max(MIGRATIONS)
 

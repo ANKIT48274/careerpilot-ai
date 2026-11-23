@@ -19,6 +19,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 gmail = ["google-auth>=2.20", "google-api-python-client>=2.100"]
+browser = ["playwright>=1.40"]
 
 [project.scripts]
 careerpilot = "careerpilot.cli:main"

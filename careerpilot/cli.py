@@ -401,6 +401,40 @@ def cmd_sources(args) -> int:
     return EXIT_OK if all(r["ok"] for r in results) else EXIT_BLOCKED
 
 
+def cmd_contact(args) -> int:
+    from .contact import contact_status, load_contact, save_contact
+
+    settings, db = _db()
+    if args.action == "init":
+        payload = load_contact(settings, db)
+        if getattr(args, "file", None):
+            try:
+                override = json.loads(Path(args.file).expanduser().read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise CLIError(f"contact file not readable: {exc}") from exc
+            if not isinstance(override, dict):
+                raise CLIError("contact file must be a JSON object")
+            payload.update({k: v for k, v in override.items() if str(v or "").strip()})
+        path = save_contact(settings, payload)
+        status = contact_status(settings, db)
+        emit(status, args.json,
+             human=f"Contact file written privately ({path}).\n"
+                   f"Known fields: {', '.join(k for k, v in status['fields'].items() if v) or 'none'}")
+        return EXIT_OK
+    status = contact_status(settings, db)
+    if args.json:
+        emit(status, True)
+    else:
+        print("Application contact details (values are never printed)")
+        print(f"File: {status['path']} ({'present' if status['exists'] else 'missing'})")
+        for field, known in status["fields"].items():
+            print(f"  [{'set' if known else '   '}] {field}")
+        if status["missing_required"]:
+            print("Missing required: " + ", ".join(status["missing_required"]))
+            print("Run: careerpilot contact init")
+    return EXIT_OK
+
+
 def cmd_preferences(args) -> int:
     settings, db = _db()
     if args.action == "show":
@@ -1106,6 +1140,54 @@ def cmd_apply(args) -> int:
             raise CLIError(str(exc)) from exc
         emit(result, args.json,
              human=f"Sent via {result['provider']}; confirmation {result['confirmation']}.")
+        return EXIT_OK
+    if args.action == "ats-record":
+        from . import ats as ats_workflow
+
+        try:
+            result = ats_workflow.record_submitted(
+                db, settings, args.job_id, provider=args.provider,
+                confirmation=args.confirmation, evidence=args.evidence,
+                screenshot=args.screenshot)
+        except ValueError as exc:
+            raise CLIError(str(exc)) from exc
+        emit(result, args.json,
+             human=f"Recorded {result['provider']} submission for {result['job_id']} "
+                   f"(application {result['application_id']}).")
+        return EXIT_OK
+    if args.action == "ats":
+        from . import ats as ats_workflow
+
+        try:
+            result = ats_workflow.run(
+                db, settings,
+                submit=False if args.no_submit else args.submit,
+                job_ids=args.job, limit=args.limit, confirm=args.confirm,
+                force=args.force, dry_run=args.dry_run)
+        except ValueError as exc:
+            raise CLIError(str(exc)) from exc
+        if args.json:
+            emit(result, True)
+        elif result.get("dry_run"):
+            print(f"ATS dry run: {result['candidates']} candidate(s), "
+                  f"{result['eligible']} eligible, submit={result['submit']} — no browser opened.")
+            for item in result["jobs"]:
+                score = "n/a" if item["score"] is None else f"{item['score']:.0f}"
+                status = "ELIGIBLE" if item["eligible"] else "BLOCKED"
+                print(f"[{status}] {score:>4} {item['company']} — {item['title']} "
+                      f"({item['provider']})" + ("" if item["eligible"] else
+                                                 f"  ({', '.join(item['blocking'])})"))
+        elif result.get("status") == "skipped":
+            print(f"ATS skipped: {result.get('reason')}")
+        else:
+            print(f"ATS run: {result['attempted']} form(s) opened, "
+                  f"{result['submitted']} submitted, {result['blocked']} need you.")
+            for item in result["outcomes"]:
+                line = f"  [{item['status']}] {item.get('company') or item['job_id']} — " \
+                       f"{item.get('title') or ''}".rstrip()
+                if item.get("reason"):
+                    line += f": {item['reason'][:160]}"
+                print(line)
         return EXIT_OK
     if args.action == "run":
         try:
@@ -2052,6 +2134,24 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--dry-run", action="store_true",
                    help="Report what would be sent; never prepares or sends")
     _add_json_flag(q); q.set_defaults(fn=cmd_apply)
+    q = sp.add_parser("ats", help="Fill and submit public ATS forms (Greenhouse/Lever/Ashby)")
+    q.add_argument("--job", action="append", help="Job id (repeatable); default is the whole queue")
+    q.add_argument("--limit", type=int, help="Attempt at most N forms")
+    q.add_argument("--submit", action="store_true", default=None,
+                   help="Click submit; without this the form is only filled")
+    q.add_argument("--no-submit", action="store_true",
+                   help="Fill only, even when apply.ats.submit is on")
+    q.add_argument("--confirm", help="Required phrase SEND for a real submit")
+    q.add_argument("--dry-run", action="store_true", help="Report candidates; open no browser")
+    q.add_argument("--force", action="store_true", help="Ignore the 12h retry cooldown")
+    _add_json_flag(q); q.set_defaults(fn=cmd_apply)
+    q = sp.add_parser("ats-record", help="Record a confirmed ATS submission the bot did not recognise")
+    q.add_argument("job_id")
+    q.add_argument("--provider", default="greenhouse")
+    q.add_argument("--confirmation", required=True)
+    q.add_argument("--evidence", default="")
+    q.add_argument("--screenshot")
+    _add_json_flag(q); q.set_defaults(fn=cmd_apply)
 
     p = sub.add_parser("email-routes", help="Published application email extraction")
     sp = p.add_subparsers(dest="action", required=True)
@@ -2141,6 +2241,14 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--apply", action="store_true")
     _add_json_flag(q)
     q.set_defaults(fn=cmd_preferences)
+
+    p = sub.add_parser("contact", help="Private application contact details (never printed)")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("show", help="Show which fields are known, never the values")
+    _add_json_flag(q); q.set_defaults(fn=cmd_contact)
+    q = sp.add_parser("init", help="Build the private contact file from records already held here")
+    q.add_argument("--file", help="Optional JSON file with any contact fields to override")
+    _add_json_flag(q); q.set_defaults(fn=cmd_contact)
 
     p = sub.add_parser("profile", help="Candidate projection status")
     sp = p.add_subparsers(dest="action", required=True)

@@ -221,6 +221,19 @@ apply:
   # actually said; a question with no answer here stays for the candidate.
   answers:
     current_ctc: "1.5 lakh"
+  # Public ATS forms (Greenhouse, Lever, Ashby) can be filled and submitted
+  # without an account. `submit: true` lets the daily run click submit; it still
+  # needs the enabled rule_based policy and the one-run SEND authorisation.
+  ats:
+    enabled: true
+    submit: true
+    providers: ["greenhouse", "lever", "ashby"]
+    min_score: 55
+    focus_min_score: 45
+    daily_limit: 10
+    cooldown_hours: 12
+    headless: true
+    timeout_seconds: 90
 
 scheduler:
   enabled: false            # never auto-enabled; requires explicit CLI approval

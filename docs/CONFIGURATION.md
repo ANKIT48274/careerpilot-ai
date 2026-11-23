@@ -83,10 +83,25 @@ Never put secrets in `config/*.yaml`. Never commit `.env`.
 | `resume_library` | `{}` | role family -> absolute PDF path for rule-based sends |
 | `resume_fallback` | empty | PDF used when the family has no entry |
 | `answers` | `{}` | truthful answers to recurring form questions, e.g. `current_ctc` |
+| `ats.enabled` | `true` | allow the public-form auto-apply queue |
+| `ats.submit` | `true` | click submit; `false` fills and stops |
+| `ats.providers` | greenhouse, lever, ashby | public form hosts that may be driven |
+| `ats.min_score` | `55` | score floor for non-focus roles |
+| `ats.focus_min_score` | `45` | score floor for the candidate's focus roles |
+| `ats.daily_limit` | `10` | submitted forms per day |
+| `ats.cooldown_hours` | `12` | one attempt per job in this window |
+| `ats.headless` | `true` | run the browser without a window |
+| `ats.timeout_seconds` | `90` | per-page timeout |
 
 Every path must be an absolute PDF the candidate built through the resume
 harness. The library only fills an empty `resume_ref`; it never overrides an
 application that already points at a tailored file.
+
+The ATS form needs a name, an email and a phone number. Those values live in
+`<data_dir>/secrets/contact.json` (mode `0600`), built once with
+`careerpilot contact init` from the records already held here (signature name,
+connected Gmail address, own WhatsApp number, saved LinkedIn URL). They are
+never part of this YAML file, never printed and never committed.
 
 ### `scheduler`
 

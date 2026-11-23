@@ -131,6 +131,41 @@ def _run_auto_apply(db: Database, settings) -> dict[str, Any]:
             "applications": sent}
 
 
+def _run_ats_apply(db: Database, settings) -> dict[str, Any]:
+    """Submit public ATS forms during the daily job, under the same gates.
+
+    Only Greenhouse/Lever/Ashby forms are handled; a captcha or an unknown
+    question stops that job and it is reported back to the candidate instead.
+    """
+    from . import ats
+
+    config = ats.ats_config(settings)
+    if not config["enabled"]:
+        return {"status": "skipped", "reason": "apply.ats.enabled is off"}
+    policy = get_policy(db)
+    if policy.get("mode") != "rule_based" or not policy.get("enabled"):
+        return {"status": "skipped", "reason": "no enabled rule_based apply policy"}
+    if not config["submit"]:
+        return {"status": "skipped", "reason": "apply.ats.submit is off (fill only)"}
+    try:
+        outcome = ats.run(db, settings, submit=True, confirm="SEND",
+                          limit=config["daily_limit"])
+    except Exception as exc:  # noqa: BLE001 - one bad form must not kill the run
+        db.audit("scheduler.ats_apply", "scheduler", "daily", {"error": str(exc)[:300]})
+        return {"status": "error", "reason": str(exc)[:300]}
+    submitted = outcome.get("submitted", 0)
+    if submitted:
+        create_notification(db, "application",
+                            f"ATS forms submitted: {submitted}",
+                            f"{outcome.get('attempted', 0)} form(s) opened, "
+                            f"{submitted} submitted", link="/applications")
+    db.audit("scheduler.ats_apply", "scheduler", "daily",
+             {"attempted": outcome.get("attempted", 0), "submitted": submitted,
+              "blocked": outcome.get("blocked", 0)})
+    return {"status": "ok", "attempted": outcome.get("attempted", 0),
+            "submitted": submitted, "blocked": outcome.get("blocked", 0)}
+
+
 def _notify_whatsapp_web(db: Database, settings) -> dict[str, Any]:
     """Send the daily summary to the candidate's own WhatsApp number."""
     from . import whatsapp_web
@@ -182,6 +217,9 @@ def run_daily(db: Database, settings, *, dry_run: bool = False, scan_limit: int 
         # Applications with a published employer email, only when the policy is
         # an enabled rule_based policy and every strict gate passes.
         result["auto_apply"] = _run_auto_apply(db, settings)
+
+        # Public ATS forms (Greenhouse/Lever/Ashby), same policy gates.
+        result["ats_apply"] = _run_ats_apply(db, settings)
 
         # Research a bounded number of companies from the newest high-value jobs.
         recent = db.query(

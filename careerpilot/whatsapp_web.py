@@ -352,6 +352,24 @@ def _apply_link(row: dict[str, Any], email: str | None) -> str | None:
     return None
 
 
+def _short_reason(reason: Any, limit: int = 120) -> str:
+    """A short, human hint for why an ATS form stopped."""
+    text = " ".join(str(reason or "").split())
+    if not text:
+        return ""
+    for prefix, hint in (
+        ("form wants an answer the candidate has not supplied:", "Jawab nahi hai:"),
+        ("employer asked for an emailed security code", "Email code nahi mila"),
+        ("captcha challenge appeared", "Captcha aaya — tumhe karna hoga"),
+        ("submit clicked but no confirmation appeared", "Submit confirm nahi hua"),
+        ("security code entered", "Code ke baad confirm nahi hua"),
+    ):
+        if text.startswith(prefix):
+            text = hint + " " + text[len(prefix):].strip()
+            break
+    return text[:limit]
+
+
 def digest_text(db: Database, settings, *, today: date | None = None) -> str:
     """Every active job with a usable apply link, plus what was sent today."""
     day = (today or date.today()).isoformat()
@@ -399,8 +417,8 @@ def digest_text(db: Database, settings, *, today: date | None = None) -> str:
         "AND email IS NOT NULL ORDER BY CASE confidence WHEN 'high' THEN 0 "
         "WHEN 'medium' THEN 1 ELSE 2 END, id")}
     applications = {}
-    for r in db.query("SELECT job_id, status, applied_on, updated_at FROM application "
-                      "ORDER BY id"):
+    for r in db.query("SELECT job_id, status, applied_on, updated_at, application_route "
+                      "FROM application ORDER BY id"):
         applications[dict(r)["job_id"]] = dict(r)
 
     applied_today = []
@@ -450,9 +468,30 @@ def digest_text(db: Database, settings, *, today: date | None = None) -> str:
                f"{sum(1 for r in rows if is_focus(r) and not (applications.get(r['id']) or {}).get('applied_on'))}"
                f" jobs tumhare liye")]
     if applied_today:
-        blocks.append(f"AUTO-APPLY HO GAYA ({len(applied_today)}) — resume email se bhej diya:")
-        blocks += [entry(i, r, None, a, email=emails.get(r["id"]))
-                   for i, (r, _, a) in enumerate(applied_today, 1)]
+        ats_done = [e for e in applied_today
+                    if (e[2].get("application_route") or "") == "ats"]
+        email_done = [e for e in applied_today if e not in ats_done]
+        if email_done:
+            blocks.append(f"AUTO-APPLY HO GAYA — EMAIL SE ({len(email_done)}):")
+            blocks += [entry(i, r, None, a, email=emails.get(r["id"]))
+                       for i, (r, _, a) in enumerate(email_done, 1)]
+        if ats_done:
+            blocks.append(f"AUTO-APPLY HO GAYA — COMPANY FORM SE ({len(ats_done)}):")
+            blocks += [entry(i, r, None, a) for i, (r, _, a) in enumerate(ats_done, 1)]
+
+    from . import ats as ats_workflow
+
+    pending_ats = ats_workflow.pending(db)
+    if pending_ats:
+        blocks.append((f"COMPANY FORM — TUMHE KHUD SUBMIT KARNA HAI ({len(pending_ats)}) — "
+                       f"captcha ya jawab chahiye tha, isliye ruk gaya:"))
+        for index, item in enumerate(pending_ats, 1):
+            head = f"{index}) {item['company_name']} — {item['title']}"
+            reason = _short_reason(item.get("reason"))
+            if reason:
+                head += f"\n   {reason}"
+            link = item.get("application_url") or item.get("official_url") or item.get("url")
+            blocks.append(f"{head}\n{link}" if link else head)
     if emailed:
         blocks.append((f"TUMHE EMAIL KARNA HAI ({len(emailed)}) — "
                        f"neeche link tap karo, mail apne aap ban jayega:"))

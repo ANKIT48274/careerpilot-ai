@@ -1,0 +1,257 @@
+"""ATS auto-apply: provider detection, truthful answers, gates and recording."""
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from careerpilot import ats
+from careerpilot.ats_browser import (
+    FormOutcome,
+    answer_for,
+    apply_url,
+    detect_provider,
+)
+from careerpilot.contact import save_contact
+from careerpilot.gmail.verify_code import extract_code
+from careerpilot.normalize import normalize_job
+from careerpilot.store import store_job
+
+
+class TestProviderDetection:
+    def test_greenhouse_job_board(self):
+        assert detect_provider("https://job-boards.greenhouse.io/cloudsek/jobs/6115382004") == "greenhouse"
+        assert detect_provider("https://boards.greenhouse.io/acme/jobs/1") == "greenhouse"
+
+    def test_lever_and_ashby(self):
+        assert detect_provider("https://jobs.lever.co/cred/abc/apply") == "lever"
+        assert detect_provider("https://jobs.ashbyhq.com/openai/123") == "ashby"
+
+    def test_portals_that_need_a_login_are_not_forms(self):
+        for url in ("https://www.naukri.com/jd/job-listings-x",
+                    "https://www.linkedin.com/jobs/view/4459817131",
+                    "https://in.indeed.com/viewjob?jk=4b68e0ef4950873b",
+                    "https://www.rubrik.com/company/careers/job.8366954?gh_jid=8366954"):
+            assert detect_provider(url) is None, url
+
+    def test_lever_form_url_is_the_apply_page(self):
+        url = "https://jobs.lever.co/cred/abc"
+        assert apply_url(url) == "https://jobs.lever.co/cred/abc/apply"
+        assert apply_url("https://jobs.lever.co/cred/abc/apply") == "https://jobs.lever.co/cred/abc/apply"
+
+
+class TestTruthfulAnswers:
+    contact = {
+        "first_name": "Test", "last_name": "Candidate", "full_name": "Test Candidate",
+        "email": "test@example.com", "phone": "+911234567890", "country": "India",
+        "city": "Indore", "linkedin": "https://www.linkedin.com/in/test",
+    }
+    answers = {"current_ctc": "1.5 lakh"}
+
+    def test_standard_fields(self):
+        assert answer_for("First Name*", self.contact, self.answers) == "Test"
+        assert answer_for("Last name", self.contact, self.answers) == "Candidate"
+        assert answer_for("Email*", self.contact, self.answers) == "test@example.com"
+        assert answer_for("Phone*", self.contact, self.answers) == "+911234567890"
+
+    def test_questions_from_saved_answers(self):
+        assert answer_for("What's your current CTC?*", self.contact, self.answers) == "1.5 lakh"
+        assert answer_for("LinkedIn Profile", self.contact, self.answers).endswith("/test")
+
+    def test_unknown_question_is_not_invented(self):
+        assert answer_for("Total years of experience in cybersecurity*", self.contact, self.answers) is None
+        assert answer_for("Expected CTC", self.contact, self.answers) is None
+
+    def test_optional_by_design_questions_are_left_blank(self):
+        from careerpilot.ats_browser import is_optional_by_design
+
+        assert is_optional_by_design("Gender")
+        assert is_optional_by_design("Veteran status")
+        assert not is_optional_by_design("First Name*")
+
+
+class TestVerificationCode:
+    def test_greenhouse_h1_code(self):
+        body = ("<p>Copy and paste this code into the security code field:</p>"
+                "<h1>AB12CD34</h1><p>After you enter the code, resubmit.</p>")
+        assert extract_code(body) == "AB12CD34"
+
+    def test_code_next_to_the_words(self):
+        assert extract_code("Your security code is 99887766") == "99887766"
+
+    def test_no_code_in_an_ordinary_email(self):
+        assert extract_code("Thanks for applying to Acme. We will be in touch.") is None
+
+
+class TestConfig:
+    def test_defaults_are_conservative(self):
+        config = ats.DEFAULT_CONFIG
+        assert config["submit"] is False
+        assert config["providers"] == ["greenhouse", "lever", "ashby"]
+
+    def test_settings_override(self, settings):
+        settings.settings["apply"]["ats"] = {"submit": True, "daily_limit": 4,
+                                             "providers": ["greenhouse"]}
+        config = ats.ats_config(settings)
+        assert config["submit"] is True
+        assert config["daily_limit"] == 4
+        assert config["providers"] == ["greenhouse"]
+
+    def test_unknown_provider_is_dropped(self, settings):
+        settings.settings["apply"]["ats"] = {"providers": ["greenhouse", "naukri"]}
+        assert ats.ats_config(settings)["providers"] == ["greenhouse"]
+
+
+def _ready_environment(db, settings, make_job, tmp_path, **overrides):
+    save_contact(settings, {"first_name": "Test", "last_name": "Candidate",
+                            "full_name": "Test Candidate", "email": "test@example.com",
+                            "phone": "+911234567890"})
+    resume = tmp_path / "resume.pdf"
+    resume.write_bytes(b"%PDF-1.4 test")
+    settings.settings.setdefault("apply", {})["resume_fallback"] = str(resume)
+    payload = dict(
+        title="VAPT Intern", company_name="Acme Security",
+        description="Python, Linux, Burp Suite and web application testing.",
+        source_url="https://job-boards.greenhouse.io/acme/jobs/1",
+        official_url="https://job-boards.greenhouse.io/acme/jobs/1",
+        application_url="https://job-boards.greenhouse.io/acme/jobs/1",
+    )
+    payload.update(overrides)
+    url = payload["application_url"]
+    payload.setdefault("official_url", url)
+    payload["official_url"] = overrides.get("official_url", url)
+    stored = store_job(db, normalize_job(make_job(**payload)))
+    return stored["job_id"], resume
+
+
+def _score(db, job_id, score):
+    db.execute(
+        "INSERT INTO job_match(job_id, profile_revision, score, verdict, created_at) "
+        "VALUES (?,?,?,?,?)", (job_id, "rev-test", score, "consider", "2026-11-23T10:00:00+05:30"))
+
+
+class TestGates:
+    def test_focus_job_above_the_lower_floor_is_eligible(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(db, settings, make_job, tmp_path)
+        _score(db, job_id, 50)
+        decision = ats.evaluate(db, settings, job_id)
+        assert decision["eligible"], decision["blocking_failures"]
+
+    def test_non_focus_job_needs_the_full_score(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(db, settings, make_job, tmp_path,
+                                       title="SOC Analyst L1")
+        _score(db, job_id, 50)
+        decision = ats.evaluate(db, settings, job_id)
+        assert "match_score" in decision["blocking_failures"]
+
+    def test_naukri_posting_is_not_an_ats_form(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(
+            db, settings, make_job, tmp_path,
+            application_url="https://www.naukri.com/jd/job-listings-vapt")
+        _score(db, job_id, 70)
+        decision = ats.evaluate(db, settings, job_id)
+        assert "form_provider" in decision["blocking_failures"]
+
+    def test_missing_contact_blocks(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(db, settings, make_job, tmp_path)
+        _score(db, job_id, 70)
+        settings.data_dir.joinpath("secrets", "contact.json").unlink()
+        db.execute("UPDATE preference SET value_json = '{}' WHERE key = 'gmail'")
+        decision = ats.evaluate(db, settings, job_id)
+        assert "contact" in decision["blocking_failures"]
+
+    def test_already_applied_blocks_a_second_submission(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(db, settings, make_job, tmp_path)
+        _score(db, job_id, 70)
+        ats.record_submitted(db, settings, job_id, provider="greenhouse",
+                             confirmation="Track your application")
+        decision = ats.evaluate(db, settings, job_id)
+        assert "duplicate_application" in decision["blocking_failures"]
+
+    def test_daily_limit_blocks(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(db, settings, make_job, tmp_path)
+        _score(db, job_id, 70)
+        for index in range(2):
+            db.execute(
+                "INSERT INTO ats_attempt(id, job_id, provider, url, status, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (f"ats_test{index}", job_id, "greenhouse", "https://x", "submitted",
+                 f"{date.today().isoformat()}T09:0{index}:00+05:30",
+                 f"{date.today().isoformat()}T09:0{index}:00+05:30"))
+        settings.settings["apply"]["ats"] = {"daily_limit": 2}
+        decision = ats.evaluate(db, settings, job_id)
+        assert "daily_limit" in decision["blocking_failures"]
+
+
+class TestRecording:
+    def test_confirmed_submission_is_recorded_as_applied(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(db, settings, make_job, tmp_path)
+        result = ats.record_submitted(db, settings, job_id, provider="greenhouse",
+                                      confirmation="Track your application")
+        app = dict(db.one("SELECT * FROM application WHERE id = ?", (result["application_id"],)))
+        assert app["status"] == "APPLIED"
+        assert app["applied_on"] == date.today().isoformat()
+        assert app["application_route"] == "ats"
+        assert app["submission_confirmation"].startswith("ats:greenhouse:")
+
+    def test_recording_requires_evidence(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(db, settings, make_job, tmp_path)
+        with pytest.raises(ValueError):
+            ats.record_submitted(db, settings, job_id, provider="greenhouse", confirmation="")
+
+    def test_pending_dedupes_and_skips_applied_jobs(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(db, settings, make_job, tmp_path)
+        for index in range(2):
+            db.execute(
+                "INSERT INTO ats_attempt(id, job_id, provider, url, status, reason, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (f"ats_p{index}", job_id, "greenhouse", "https://x", "blocked",
+                 "form wants an answer the candidate has not supplied: years",
+                 f"2026-11-23T0{9 + index}:00:00+05:30", f"2026-11-23T0{9 + index}:00:00+05:30"))
+        assert len(ats.pending(db)) == 1
+        ats.record_submitted(db, settings, job_id, provider="greenhouse", confirmation="ok")
+        assert ats.pending(db) == []
+
+    def test_closed_attempt_is_not_pending(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(db, settings, make_job, tmp_path)
+        db.execute("UPDATE job SET status = 'closed' WHERE id = ?", (job_id,))
+        db.execute(
+            "INSERT INTO ats_attempt(id, job_id, provider, url, status, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            ("ats_closed", job_id, "greenhouse", "https://x", "blocked",
+             "2026-11-23T09:00:00+05:30", "2026-11-23T09:00:00+05:30"))
+        assert ats.pending(db) == []
+
+
+class TestBrowserHelpers:
+    """Real DOM checks for the generic question filler."""
+
+    @pytest.fixture()
+    def page(self):
+        sync_api = pytest.importorskip("playwright.sync_api")
+        with sync_api.sync_playwright() as manager:
+            try:
+                browser = manager.chromium.launch(channel="chrome", headless=True)
+            except Exception:  # noqa: BLE001 - no Chrome in this environment
+                pytest.skip("Chrome is not available for the DOM test")
+            page = browser.new_page()
+            yield page
+            browser.close()
+
+    def test_known_question_is_filled_and_unknown_required_stops(self, page):
+        from careerpilot.ats_browser import _fill_custom_questions
+
+        page.set_content("""
+            <form>
+              <label for="ctc">What's your current CTC?*</label>
+              <input id="ctc" required>
+              <label for="years">Total years of experience*</label>
+              <input id="years" required>
+              <label for="why">Why do you want this role?</label>
+              <textarea id="why"></textarea>
+            </form>""")
+        outcome = FormOutcome(provider="greenhouse", url="x", status="filled")
+        _fill_custom_questions(page, {"full_name": "Test Candidate"}, {"current_ctc": "1.5 lakh"}, outcome)
+        assert page.input_value("#ctc") == "1.5 lakh"
+        assert any("years of experience" in item.lower() for item in outcome.unanswered)
+        assert page.input_value("#why") == ""
