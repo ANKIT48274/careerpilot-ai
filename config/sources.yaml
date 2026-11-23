@@ -17,6 +17,10 @@ sources:
     kind: careers_page
     name: "Official company career pages (HTML/JSON-LD)"
     enabled: true
+  - id: linkedin_guest
+    kind: linkedin_guest
+    name: "LinkedIn public guest job search (login-free)"
+    enabled: true
   - id: feeds
     kind: feed
     name: "Candidate-supplied job alert feeds (RSS/Atom)"
