@@ -288,6 +288,26 @@ invented or faked.
 A personal WhatsApp account cannot act as an API sender. No Web/QR automation
 exists in this project. See `docs/WHATSAPP_INTEGRATION.md`.
 
+### Local WhatsApp Web text (unofficial, opt-in)
+
+If you only want a daily text summary on your own number, there is a local
+WhatsApp Web path that needs no Meta app:
+
+```bash
+python3 scripts/careerpilot notify whatsapp-web login     # scan the QR once
+python3 scripts/careerpilot notify whatsapp-web status
+python3 scripts/careerpilot notify whatsapp-web send --confirm SEND
+```
+
+Number goes in `.env` as `CAREERPILOT_WHATSAPP_WEB_NUMBER` (country code, digits
+only). It sends one plain-text summary a day to that number only: new jobs,
+strongest matches with scores, what was applied to, dashboard link. Enable the
+daily step with `notifications.whatsapp_web: true` in `config/settings.yaml`.
+
+This is browser automation, not the official API: WhatsApp's terms do not cover
+it and the session can expire or be restricted. Read `docs/WHATSAPP_WEB.md`
+before relying on it.
+
 ---
 
 ## 6. Scheduler — enable when you are ready

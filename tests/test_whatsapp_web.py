@@ -1,0 +1,93 @@
+"""Local WhatsApp Web notifier: digest text and safe failure paths (offline)."""
+from __future__ import annotations
+
+import pytest
+
+from careerpilot import whatsapp_web
+
+
+class TestNumberHandling:
+    def test_digits_strips_formatting(self):
+        assert whatsapp_web.digits("+91 81035-48282") == "918103548282"
+
+    def test_mask_hides_the_middle(self):
+        masked = whatsapp_web.mask("918103548282")
+        assert masked.startswith("+91")
+        assert masked.endswith("8282")
+        assert "0354" not in masked
+
+    def test_missing_number_is_reported(self, monkeypatch):
+        monkeypatch.delenv(whatsapp_web.NUMBER_FLAG, raising=False)
+        assert whatsapp_web.configured_number() == ""
+        state = whatsapp_web.status()
+        assert state["number_configured"] is False
+        assert state["logged_in"] is False
+
+
+class TestSendGuards:
+    def test_send_requires_a_number(self, monkeypatch):
+        monkeypatch.delenv(whatsapp_web.NUMBER_FLAG, raising=False)
+        with pytest.raises(whatsapp_web.WhatsAppWebError, match="not set"):
+            whatsapp_web.send_text("hello")
+
+    def test_send_requires_a_saved_session(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(whatsapp_web.NUMBER_FLAG, "918103548282")
+        monkeypatch.setattr(whatsapp_web, "PROFILE_ROOT", tmp_path / "wa")
+        with pytest.raises(whatsapp_web.WhatsAppWebError, match="login"):
+            whatsapp_web.send_text("hello")
+
+    def test_empty_text_is_refused(self, monkeypatch, tmp_path):
+        monkeypatch.setenv(whatsapp_web.NUMBER_FLAG, "918103548282")
+        monkeypatch.setattr(whatsapp_web, "PROFILE_ROOT", tmp_path / "wa")
+        with pytest.raises(whatsapp_web.WhatsAppWebError, match="empty"):
+            whatsapp_web.send_text("   ")
+
+
+class TestDigestText:
+    def test_digest_names_new_jobs_and_the_dashboard(self, db, settings):
+        text = whatsapp_web.digest_text(db, settings)
+        assert "CareerPilot" in text
+        assert "Naye jobs: 0" in text
+        assert "http://127.0.0.1:8765" in text
+
+    def test_digest_lists_a_strong_match(self, db, settings, make_job):
+        from careerpilot.matching import analyze_job
+        from careerpilot.models import CandidateEvidence
+        from careerpilot.normalize import normalize_job
+        from careerpilot.store import store_job
+
+        outcome = store_job(db, normalize_job(make_job(
+            title="VAPT Intern",
+            description="Python, Linux, Burp Suite, Nmap, web application security.",
+        )))
+        analyze_job(db, outcome["job_id"], CandidateEvidence(
+            source="manual", revision="test-wa", skills=[
+                "Python", "Linux", "Burp Suite", "Nmap", "Web application security"],
+            projects=[{"title": "ShadowAI", "technologies": ["Python"]}],
+            total_experience_months=6, internship_months=6,
+        ))
+        text = whatsapp_web.digest_text(db, settings)
+        assert "Acme Security" in text
+
+
+class TestSchedulerHook:
+    def test_skipped_when_switched_off(self, db, settings):
+        from careerpilot.scheduler import _notify_whatsapp_web
+
+        data = _notify_whatsapp_web(db, settings)
+        assert data["status"] == "skipped"
+        assert "off" in data["reason"]
+
+    def test_send_failure_is_reported_not_raised(self, db, settings, monkeypatch):
+        from careerpilot.scheduler import _notify_whatsapp_web
+
+        settings.settings.setdefault("notifications", {})["whatsapp_web"] = True
+        monkeypatch.setenv(whatsapp_web.NUMBER_FLAG, "918103548282")
+
+        def boom(text):
+            raise whatsapp_web.WhatsAppWebError("session expired")
+
+        monkeypatch.setattr(whatsapp_web, "send_text", boom)
+        data = _notify_whatsapp_web(db, settings)
+        assert data["status"] == "error"
+        assert "session" in data["reason"]

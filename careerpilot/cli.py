@@ -1175,6 +1175,47 @@ def cmd_email_routes(args) -> int:
 
 def cmd_notify(args) -> int:
     settings, db = _db()
+    if args.channel == "whatsapp-web":
+        from . import whatsapp_web
+
+        if args.action == "status":
+            state = whatsapp_web.status()
+            human = "\n".join([
+                f"WhatsApp Web: {'logged in' if state['logged_in'] else 'not logged in'}"
+                f" (profile {'present' if state['profile_exists'] else 'missing'})",
+                f"Number: {state['number'] or 'not set'}"
+                f" ({whatsapp_web.NUMBER_FLAG})",
+                f"Daily run: {'on' if settings.get('notifications.whatsapp_web', False) else 'off'}",
+                f"Last sent: {state['last_sent_at'] or 'never'}",
+                "Plain text to your own number only. Unofficial; Meta Cloud API stays the supported path.",
+            ])
+            emit(state, args.json, human=human)
+            return EXIT_OK
+        if args.action == "login":
+            try:
+                result = whatsapp_web.login(timeout_s=int(args.timeout),
+                                            headless=args.headless)
+            except Exception as exc:  # noqa: BLE001 - report the real reason
+                raise CLIError(f"WhatsApp Web login failed: {exc}") from exc
+            human = ("WhatsApp Web session saved."
+                     if result["logged_in"] else
+                     "No session was saved: the QR code was not scanned before the timeout.")
+            emit(result, args.json, human=human)
+            return EXIT_OK if result["logged_in"] else EXIT_BLOCKED
+        if args.action == "send":
+            if args.confirm != "SEND":
+                raise CLIError("Sending requires --confirm SEND.")
+            text = args.text or whatsapp_web.digest_text(db, settings)
+            try:
+                result = whatsapp_web.send_text(text)
+            except whatsapp_web.WhatsAppWebError as exc:
+                raise CLIError(str(exc)) from exc
+            except Exception as exc:  # noqa: BLE001
+                raise CLIError(f"WhatsApp Web send failed: {exc}") from exc
+            emit(result, args.json,
+                 human=f"WhatsApp message sent to {result['number']} ({result['chars']} chars).")
+            return EXIT_OK
+        raise CLIError(f"unknown whatsapp-web action: {args.action}")
     if args.channel != "whatsapp":
         raise CLIError(f"unknown notification channel: {args.channel}")
     if args.action == "status":
@@ -2012,6 +2053,17 @@ def build_parser() -> argparse.ArgumentParser:
     qq = ss.add_parser("status"); _add_json_flag(qq); qq.set_defaults(fn=cmd_notify)
     qq = ss.add_parser("send"); qq.add_argument("--kind", choices=["digest", "alert"], required=True)
     qq.add_argument("--param", action="append"); qq.add_argument("--confirm", required=True)
+    _add_json_flag(qq); qq.set_defaults(fn=cmd_notify)
+
+    q = sp.add_parser("whatsapp-web", help="Local WhatsApp Web session (your own number)")
+    ss = q.add_subparsers(dest="action", required=True)
+    qq = ss.add_parser("status"); _add_json_flag(qq); qq.set_defaults(fn=cmd_notify)
+    qq = ss.add_parser("login", help="Open WhatsApp Web once so you can scan the QR")
+    qq.add_argument("--timeout", type=float, default=240.0)
+    qq.add_argument("--headless", action="store_true")
+    _add_json_flag(qq); qq.set_defaults(fn=cmd_notify)
+    qq = ss.add_parser("send", help="Send today's job summary as plain text")
+    qq.add_argument("--text"); qq.add_argument("--confirm", required=True)
     _add_json_flag(qq); qq.set_defaults(fn=cmd_notify)
 
     p = sub.add_parser("gmail", help="Gmail OAuth connection, sending and reply sync")

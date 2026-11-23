@@ -131,6 +131,27 @@ def _run_auto_apply(db: Database, settings) -> dict[str, Any]:
             "applications": sent}
 
 
+def _notify_whatsapp_web(db: Database, settings) -> dict[str, Any]:
+    """Send the daily summary to the candidate's own WhatsApp number."""
+    from . import whatsapp_web
+
+    if not bool(settings.get("notifications.whatsapp_web", False)):
+        return {"status": "skipped", "reason": "notifications.whatsapp_web is off"}
+    if not whatsapp_web.configured_number():
+        return {"status": "skipped",
+                "reason": f"{whatsapp_web.NUMBER_FLAG} is not set"}
+    try:
+        text = whatsapp_web.digest_text(db, settings)
+        outcome = whatsapp_web.send_text(text)
+    except Exception as exc:  # noqa: BLE001 - a notifier must not kill the run
+        db.audit("scheduler.whatsapp_web", "scheduler", "daily",
+                 {"error": str(exc)[:300]})
+        return {"status": "error", "reason": str(exc)[:300]}
+    db.audit("scheduler.whatsapp_web", "scheduler", "daily",
+             {"chars": outcome.get("chars", 0)})
+    return {"status": "ok", "chars": outcome.get("chars", 0)}
+
+
 def run_daily(db: Database, settings, *, dry_run: bool = False, scan_limit: int | None = None) -> dict[str, Any]:
     started = now_iso()
     tz_now = datetime.now(TZ)
@@ -184,6 +205,8 @@ def run_daily(db: Database, settings, *, dry_run: bool = False, scan_limit: int 
 
         digest = daily_digest(db, settings, report_date=tz_now.date().isoformat())
         result["digest"] = {"path": digest["path"], "stats": digest["summary"]["stats"]}
+
+        result["whatsapp_web"] = _notify_whatsapp_web(db, settings)
 
         duration_ms = int((datetime.now(TZ) - tz_now).total_seconds() * 1000)
         db.execute(
