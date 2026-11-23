@@ -180,6 +180,8 @@ scheduler:
   retry_attempts: 2
   retry_backoff_seconds: 20
   max_run_minutes: 30
+  auto_apply: true          # send rule-based applications during the daily run;
+                            # still requires an enabled rule_based policy and every strict gate
 
 notifications:
   dashboard: true

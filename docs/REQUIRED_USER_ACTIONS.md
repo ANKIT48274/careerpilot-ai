@@ -271,6 +271,19 @@ A real dry run already succeeded (23 scan targets, 0 failures, nothing stored).
 The systemd user unit and timer are installed but **not active**; activation
 still waits for the exact confirmation phrase.
 
+The daily run now also sends applications (`scheduler.auto_apply: true` in
+`config/settings.yaml`), but only when the apply policy is an enabled
+`rule_based` policy **and** every strict per-job gate passes: live posting, real
+JD, JD-derived score at or above the minimum, a published address on the employer
+domain, no prior application or recent contact, and a tailored resume PDF. Any
+failure stays in the manual queue. Turn it off with:
+
+```bash
+# edit config/settings.yaml
+scheduler:
+  auto_apply: false
+```
+
 ```bash
 careerpilot scheduler status
 careerpilot scheduler install
@@ -300,11 +313,12 @@ Mode is now `rule_based` with `enabled=true`, `min_score=70`, `daily_limit=10`,
 ai_security, general_cyber, soc`, signature `Ankit Patidar`.
 
 That means no individual approval is needed for an application that passes every
-strict gate. The gates are not optional: live and recently verified posting, a
-real (non-alert) job description, a JD-derived score, a published address on the
-employer domain, no prior application or recent contact, and a tailored resume
-PDF that exists and is readable. Anything that fails stays in the manual review
-queue.
+strict gate, and the daily scheduler run now sends such applications itself
+(`scheduler.auto_apply: true`). The gates are not optional: live and recently
+verified posting, a real (non-alert) job description, a JD-derived score, a
+published address on the employer domain, no prior application or recent contact,
+and a tailored resume PDF that exists and is readable. Anything that fails stays
+in the manual review queue.
 
 Inspect current behaviour without sending:
 

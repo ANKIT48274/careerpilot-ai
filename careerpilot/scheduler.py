@@ -51,6 +51,39 @@ def _release_lock(settings) -> None:
     _lock_path(settings).unlink(missing_ok=True)
 
 
+def _run_auto_apply(db: Database, settings) -> dict[str, Any]:
+    """Run the rule-based queue inside the daily job, never outside a policy.
+
+    This is the only place that sends without a human typing ``SEND`` in that
+    moment. It is therefore gated three times: the settings switch, an enabled
+    ``rule_based`` policy, and every strict per-job gate inside ``queue``.
+    """
+    from .apply import get_policy, queue
+
+    if not bool(settings.get("scheduler.auto_apply", False)):
+        return {"status": "skipped", "reason": "scheduler.auto_apply is off"}
+    policy = get_policy(db)
+    if policy.get("mode") != "rule_based" or not policy.get("enabled"):
+        return {"status": "skipped", "reason": "no enabled rule_based apply policy"}
+    try:
+        outcome = queue(db, settings, confirm="SEND")
+    except Exception as exc:  # noqa: BLE001 - a send failure must not kill the run
+        db.audit("scheduler.auto_apply", "scheduler", "daily", {"error": str(exc)[:300]})
+        return {"status": "error", "reason": str(exc)[:300]}
+
+    sent = outcome.get("sent", [])
+    blocked = outcome.get("blocked", [])
+    if sent:
+        create_notification(
+            db, "application",
+            f"Auto-apply sent {len(sent)} application(s)",
+            ", ".join(item["job_id"] for item in sent)[:300], link="/applications")
+    db.audit("scheduler.auto_apply", "scheduler", "daily",
+             {"sent": len(sent), "blocked": len(blocked)})
+    return {"status": "ok", "sent": len(sent), "blocked": len(blocked),
+            "applications": sent}
+
+
 def run_daily(db: Database, settings, *, dry_run: bool = False, scan_limit: int | None = None) -> dict[str, Any]:
     started = now_iso()
     tz_now = datetime.now(TZ)
@@ -70,6 +103,10 @@ def run_daily(db: Database, settings, *, dry_run: bool = False, scan_limit: int 
 
         analysis = analyze_jobs(db, settings, limit=200)
         result["analysis"] = analysis
+
+        # Applications with a published employer email, only when the policy is
+        # an enabled rule_based policy and every strict gate passes.
+        result["auto_apply"] = _run_auto_apply(db, settings)
 
         # Research a bounded number of companies from the newest high-value jobs.
         recent = db.query(
