@@ -108,10 +108,20 @@ def save_token(path: Path, payload: dict[str, Any]) -> None:
         path.parent.chmod(0o700)
     except OSError:
         pass
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    tmp.replace(path)
+    # A unique temporary name per write: two commands refreshing the token at
+    # the same time (for example `gmail verify` and `gmail alerts --dry-run`)
+    # must never consume each other's half-written file.
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        tmp.replace(path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
     os.chmod(path, 0o600)
 
 

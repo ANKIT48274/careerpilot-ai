@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import stat
+import threading
 from pathlib import Path
 
 import pytest
@@ -115,6 +116,25 @@ class TestTokenStorage:
         assert mode == 0o600
         assert Path(settings.data_dir) in path.parents
         assert "careerpilot-ai" not in str(path)
+
+    def test_concurrent_saves_do_not_collide(self, settings):
+        path = gmail_auth.token_path(settings)
+        errors: list[BaseException] = []
+
+        def write(index: int) -> None:
+            try:
+                gmail_auth.save_token(path, {**TOKEN_PAYLOAD, "index": index})
+            except BaseException as exc:  # noqa: BLE001 - the test reports it
+                errors.append(exc)
+
+        threads = [threading.Thread(target=write, args=(n,)) for n in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert errors == []
+        assert json.loads(path.read_text(encoding="utf-8"))["index"] in range(8)
+        assert not list(path.parent.glob("*.tmp"))
 
     def test_status_is_false_without_token(self, settings, db, client_file):
         state = gmail_auth.status(settings, db)
