@@ -72,12 +72,14 @@ is a documented, read-only CLI projection plus a manual job-packet handoff.
 
 ## See it run
 
-[![Offline demo](docs/demo/poster.png)](docs/demo/careerpilot-demo.mp4)
+![Offline demo — 30 seconds](docs/demo/careerpilot-demo.gif)
 
-[▶ Watch the 30-second offline demo (MP4)](docs/demo/careerpilot-demo.mp4) — a
-real terminal session in a throwaway data directory: init, environment check,
+A real terminal session in a throwaway data directory: init, environment check,
 sample import, job list, policy gates, schedule, daily digest. No account, no
-network, no real data. Regenerate it with `./scripts/record-demo.sh`.
+network, no real data.
+
+- [MP4 version](docs/demo/careerpilot-demo.mp4) (playable, 1 MB)
+- Regenerate it with `./scripts/record-demo.sh` (Xvfb + xterm + ffmpeg)
 
 ## Requirements
 
