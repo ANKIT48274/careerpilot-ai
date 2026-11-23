@@ -112,13 +112,29 @@ application that already points at a tailored file.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `focus` | junior pentest / VAPT / AI security | primary targets, see below |
 | `linkedin_guest` | `true` | run LinkedIn's public guest job search during a scan |
+| `linkedin_keywords` | VAPT, penetration tester, AI security, cyber security intern | one guest search per keyword |
 | `linkedin_location` | `India` | location passed to the guest search |
 | `linkedin_pages` | `1` | 25 cards per page |
 | `linkedin_detail_limit` | `12` | description fetches per scan (bounded) |
 
 No account, cookie or token is used; only the signed-out pages. See
 `docs/SOURCES.md`.
+
+### `search.focus` primary roles
+
+The candidate's primary targets. A posting whose title matches one of the
+`keywords` or belongs to one of the `families` is:
+
+* always kept in the daily WhatsApp list, whatever its match score;
+* listed first, under `FOCUS — ...`, with internships and junior titles ahead of
+  the rest;
+* still subject to every application gate (score, published email, resume).
+
+The saved value lives in the `search` preference (`focus`), so changing it in
+the dashboard or with `careerpilot preferences edit` wins over this file. Other
+roles keep running as before; focus only changes order and inclusion.
 
 ### `security`
 

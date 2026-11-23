@@ -196,3 +196,44 @@ class TestSignature:
         body = "(2/6)\n9) Appletlogic — Cyber Security Intern (74)"
         thread = "www.linkedin.com\nhttps://linkedin.test/1\nwww.linkedin.com\n" + body
         assert whatsapp_web._signature(body)[:80] in whatsapp_web._signature(thread)
+
+
+class TestFocusSection:
+    def _store(self, db, make_job, **overrides):
+        from careerpilot.normalize import normalize_job
+        from careerpilot.store import store_job
+
+        payload = dict(
+            title="VAPT Intern", company_name="Acme Security",
+            description="Python, Linux, Burp Suite, Nmap, web application security.",
+            source_url="https://acme.test/jobs/1",
+            official_url="https://acme.test/jobs/1",
+            application_url="https://acme.test/jobs/1",
+        )
+        payload.update(overrides)
+        url = payload["source_url"]
+        payload.setdefault("official_url", url)
+        payload["official_url"] = overrides.get("official_url", url)
+        payload["application_url"] = overrides.get("application_url", url)
+        return store_job(db, normalize_job(make_job(**payload)))
+
+    def test_focus_jobs_are_listed_before_the_rest(self, db, settings, make_job):
+        self._store(db, make_job, title="VAPT Intern", company_name="Acme Focus",
+                    source_url="https://acme.test/jobs/1")
+        self._store(db, make_job, title="SOC Analyst L1", company_name="Beta Soc",
+                    source_url="https://acme.test/jobs/2")
+        text = whatsapp_web.digest_text(db, settings)
+        assert text.index("FOCUS —") < text.index("Beta Soc")
+        assert "Acme Focus" in text.split("FOCUS —")[1]
+
+    def test_focus_job_is_listed_even_without_a_score(self, db, settings, make_job):
+        self._store(db, make_job, title="Junior Penetration Tester",
+                    company_name="Focus Labs", source_url="https://acme.test/f")
+        text = whatsapp_web.digest_text(db, settings)
+        assert "Focus Labs" in text
+
+    def test_non_focus_unscored_job_stays_out(self, db, settings, make_job):
+        self._store(db, make_job, title="Network Engineer", company_name="Plain Net",
+                    description="Routing, switching, BGP and OSPF.",
+                    source_url="https://acme.test/n")
+        assert "Plain Net" not in whatsapp_web.digest_text(db, settings)

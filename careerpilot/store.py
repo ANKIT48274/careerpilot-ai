@@ -25,6 +25,7 @@ def seed_preferences(db: Database, settings) -> None:
             "experience": settings.get("search.experience", {}),
             "salary": settings.get("search.salary", {"min": None, "max": None}),
             "freshness_days": settings.get("search.freshness_days", 60),
+            "focus": settings.get("search.focus", {}),
         },
         "matching": {"weights": settings.get("matching.weights", {})},
         "scheduler": {
@@ -35,10 +36,26 @@ def seed_preferences(db: Database, settings) -> None:
         "notifications": settings.get("notifications", {}),
     }
     for key, value in defaults.items():
-        db.execute(
-            "INSERT OR IGNORE INTO preference(key, value_json, updated_at) VALUES (?,?,?)",
-            (key, json.dumps(value, ensure_ascii=False), now_iso()),
-        )
+        existing = db.one("SELECT value_json FROM preference WHERE key = ?", (key,))
+        if existing is None:
+            db.execute(
+                "INSERT INTO preference(key, value_json, updated_at) VALUES (?,?,?)",
+                (key, json.dumps(value, ensure_ascii=False), now_iso()),
+            )
+            continue
+        # A saved focus is a candidate decision; only add the default when the
+        # stored preferences predate the focus setting.
+        if key == "search" and value.get("focus"):
+            try:
+                stored = json.loads(existing["value_json"])
+            except json.JSONDecodeError:
+                stored = {}
+            if isinstance(stored, dict) and not stored.get("focus"):
+                stored["focus"] = value["focus"]
+                db.execute(
+                    "UPDATE preference SET value_json = ?, updated_at = ? WHERE key = ?",
+                    (json.dumps(stored, ensure_ascii=False), now_iso(), key),
+                )
 
 
 def get_preference(db: Database, key: str) -> dict[str, Any]:
@@ -66,6 +83,7 @@ def candidate_preferences(db: Database) -> dict[str, Any]:
         return {
             "locations": [], "roles": [], "work_modes": ["onsite", "hybrid", "remote"],
             "experience": {}, "salary": {"min": None, "max": None}, "freshness_days": 60,
+            "focus": {},
         }
     return prefs
 
@@ -203,6 +221,12 @@ def save_search_preferences(db: Database, payload: dict[str, Any], *,
     if not 1 <= freshness <= 365:
         raise ValueError("Posted-date window must be between 1 and 365 days.")
 
+    focus = payload.get("focus", current.get("focus") or {})
+    focus = dict(focus) if isinstance(focus, dict) else {}
+    if focus:
+        focus["keywords"] = _text_list(focus.get("keywords") or [], split_commas=False)
+        focus["families"] = _text_list(focus.get("families") or [])
+
     updated = {
         "locations": locations,
         "roles": roles,
@@ -210,6 +234,7 @@ def save_search_preferences(db: Database, payload: dict[str, Any], *,
         "experience": experience,
         "salary": dict(current.get("salary") or {"min": None, "max": None}),
         "freshness_days": freshness,
+        "focus": focus,
     }
     set_preference(db, "search", updated, actor=actor)
     return updated

@@ -416,6 +416,10 @@ def cmd_preferences(args) -> int:
             print(f"Experience: primary <= {exp.get('primary_max_years')}y; secondary "
                   f"{exp.get('secondary_min_years')}-{exp.get('secondary_max_years')}y "
                   f"(included={exp.get('include_secondary')})")
+            focus = prefs.get("focus") or {}
+            if focus:
+                print(f"Focus (always listed first): {focus.get('label')} — "
+                      f"{', '.join(focus.get('keywords') or [])}")
             print(f"Posted within: {prefs.get('freshness_days')} days")
         return EXIT_OK
     if args.action == "edit":

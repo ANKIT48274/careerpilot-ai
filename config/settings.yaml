@@ -121,10 +121,33 @@ search:
     max: null
   freshness_days: 60
   max_jobs_per_source: 500
+  # Primary targets: a posting whose title matches these is never dropped from
+  # the daily message, whatever its score, and it is listed first.
+  focus:
+    label: "Junior Pentest / VAPT / AI Security"
+    families: ["offsec", "ai_security"]
+    keywords:
+      - "junior penetration tester"
+      - "penetration tester"
+      - "penetration testing"
+      - "pentest"
+      - "vapt"
+      - "vulnerability assessment"
+      - "ai security"
+      - "llm security"
+      - "ai red team"
+      - "genai security"
+      - "application security intern"
   # Public LinkedIn guest job search: login-free search pages, discovery only.
   # Keywords default to the first four search roles; pages are 25 jobs each.
   linkedin_guest: true
   linkedin_location: "India"
+  # One guest search per keyword; overlap is deduplicated by job id.
+  linkedin_keywords:
+    - "VAPT"
+    - "penetration tester"
+    - "AI security"
+    - "cyber security intern"
   linkedin_pages: 1
   linkedin_detail_limit: 12
   title_filter_enabled: true

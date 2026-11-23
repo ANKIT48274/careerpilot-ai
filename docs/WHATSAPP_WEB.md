@@ -18,6 +18,8 @@ Sends one plain-text message a day to the number in
 
 * how many new and active jobs there are, and how many were auto-applied today;
 * every auto-applied job with the recruiter email as a `mailto:` link;
+* the candidate's focus roles (junior pentest, VAPT, AI security — internships
+  first) before the rest, and never dropped for a low score;
 * every job that publishes an application email, as a `mailto:` link with the
   subject already filled in;
 * every other cyber-relevant job with the company / LinkedIn / Naukri link so it

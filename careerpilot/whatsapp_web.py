@@ -368,14 +368,28 @@ def digest_text(db: Database, settings, *, today: date | None = None) -> str:
         "('closed','expired','removed','archived','filled') "
         "ORDER BY COALESCE(m.score, 0) DESC, j.discovered_at DESC")]
     from . import roles as role_taxonomy
+    from .focus import focus_config, is_entry_level, is_focus_title
+    from .store import candidate_preferences
+
+    prefs = candidate_preferences(db)
+    focus = focus_config(settings, prefs)
+
+    def is_focus(row: dict[str, Any]) -> bool:
+        return is_focus_title(str(row.get("title") or ""), settings, prefs)
 
     def relevant(row: dict[str, Any]) -> bool:
+        # A primary target is always listed, whatever its score.
+        if is_focus(row):
+            return True
         if role_taxonomy.classify_title(str(row.get("title") or ""), settings):
             return True
         score = row.get("score")
         return score is not None and float(score) >= 55
 
     rows = [row for row in rows if relevant(row)]
+    rows.sort(key=lambda row: (0 if is_focus(row) else 1,
+                               0 if is_entry_level(str(row.get("title") or "")) else 1,
+                               -float(row.get("score") or 0)))
     emails = {dict(r)["job_id"]: dict(r)["email"] for r in db.query(
         "SELECT job_id, email FROM recruiter_contact WHERE job_id IS NOT NULL "
         "AND source_type = 'job posting' AND verification = 'published in job posting' "
@@ -428,7 +442,10 @@ def digest_text(db: Database, settings, *, today: date | None = None) -> str:
               f"Naye jobs: {new_jobs} | Active: {len(rows)}",
               (f"Aaj ka kaam — auto ho gaya: {len(applied_today)} | "
                f"tumhe email karna hai: {len(emailed)} | "
-               f"tumhe link kholna hai: {len(linked)}")]
+               f"tumhe link kholna hai: {len(linked)}"),
+              (f"Focus: {focus['label']} — "
+               f"{sum(1 for r in rows if is_focus(r) and not (applications.get(r['id']) or {}).get('applied_on'))}"
+               f" jobs tumhare liye")]
     if applied_today:
         blocks.append(f"AUTO-APPLY HO GAYA ({len(applied_today)}) — resume email se bhej diya:")
         blocks += [entry(i, r, None, a, email=emails.get(r["id"]))
@@ -438,10 +455,15 @@ def digest_text(db: Database, settings, *, today: date | None = None) -> str:
                        f"neeche link tap karo, mail apne aap ban jayega:"))
         blocks += [entry(i, r, l, {}, email=emails.get(r["id"]))
                    for i, (r, l, _) in enumerate(emailed, 1)]
-    if linked:
-        blocks.append((f"TUMHE LINK SE APPLY KARNA HAI ({len(linked)}) — "
-                       f"company ya LinkedIn page kholo aur apply karo:"))
-        blocks += [entry(i, r, l, {}) for i, (r, l, _) in enumerate(linked, 1)]
+    linked_focus = [item for item in linked if is_focus(item[0])]
+    linked_other = [item for item in linked if not is_focus(item[0])]
+    if linked_focus:
+        blocks.append((f"FOCUS — {focus['label'].upper()} ({len(linked_focus)}) — "
+                       f"ye sabse pehle apply karo:"))
+        blocks += [entry(i, r, l, {}) for i, (r, l, _) in enumerate(linked_focus, 1)]
+    if linked_other:
+        blocks.append((f"BAKI JOBS ({len(linked_other)}) — company ya LinkedIn page kholo:"))
+        blocks += [entry(i, r, l, {}) for i, (r, l, _) in enumerate(linked_other, 1)]
     if bare:
         blocks.append(f"LINK NAHI MILA ({len(bare)}) — dashboard par search karo:")
         blocks += [f"• {r['company_name']} — {r['title']}" for r, _, _ in bare]

@@ -124,3 +124,29 @@ class TestPreferencesCli:
     def test_edit_rejects_missing_file(self, db, tmp_path, capsys):
         assert main(["preferences", "edit", "--file", str(tmp_path / "absent.json")]) == 1
         assert "not found" in capsys.readouterr().err
+
+
+class TestFocusPersistence:
+    def test_default_focus_is_seeded(self, db, settings):
+        focus = candidate_preferences(db).get("focus") or {}
+        assert focus["families"] == ["offsec", "ai_security"]
+        assert "vapt" in focus["keywords"]
+
+    def test_focus_survives_an_unrelated_preference_edit(self, db):
+        current = candidate_preferences(db)
+        updated = save_search_preferences(db, {
+            "locations": current["locations"],
+            "roles": current["roles"] + ["Junior Penetration Tester"],
+        })
+        assert updated["focus"]["families"] == ["offsec", "ai_security"]
+
+    def test_focus_can_be_changed(self, db):
+        current = candidate_preferences(db)
+        updated = save_search_preferences(db, {
+            "locations": current["locations"],
+            "roles": current["roles"],
+            "focus": {"label": "Meri focus", "families": ["offsec"],
+                      "keywords": ["vapt", "junior pentest"]},
+        })
+        assert updated["focus"]["label"] == "Meri focus"
+        assert updated["focus"]["keywords"] == ["vapt", "junior pentest"]
