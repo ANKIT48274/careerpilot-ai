@@ -50,6 +50,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "daily_limit": 10,
     "cooldown_hours": 12,
     "headless": True,
+    "handoff_seconds": 0,
     "timeout_seconds": 90,
 }
 
@@ -67,6 +68,7 @@ def ats_config(settings) -> dict[str, Any]:
     config["enabled"] = bool(config["enabled"])
     config["submit"] = bool(config["submit"])
     config["headless"] = bool(config["headless"])
+    config["handoff_seconds"] = max(0, int(config["handoff_seconds"]))
     config["providers"] = [str(p) for p in (config.get("providers") or []) if str(p) in SUPPORTED]
     for key in ("min_score", "focus_min_score"):
         config[key] = float(config[key])
@@ -295,6 +297,15 @@ def record_submitted(db: Database, settings, job_id: str, *, provider: str,
             "confirmation": confirmation}
 
 
+def _profile_dir(settings) -> Path | None:
+    """One reusable Chrome profile, so boards see the same person each run."""
+    raw = str(settings.get("apply.ats.profile_dir", "") or "").strip()
+    if raw.lower() in {"off", "none", "false"}:
+        return None
+    path = Path(raw).expanduser() if raw else Path(settings.data_dir) / "browser-profile"
+    return path
+
+
 def attempt_one(db: Database, settings, job_id: str, *,
                 submit: bool | None = None, config: dict[str, Any] | None = None,
                 force: bool = False) -> dict[str, Any]:
@@ -336,7 +347,8 @@ def attempt_one(db: Database, settings, job_id: str, *,
         submit=wants_submit,
         headless=bool(config["headless"]), audit_dir=audit,
         timeout_ms=int(config["timeout_seconds"]) * 1000,
-        code_fetcher=code_fetcher)
+        code_fetcher=code_fetcher, profile_dir=_profile_dir(settings),
+        handoff_seconds=int(config["handoff_seconds"]))
     attempt_id = _record(db, job_id, outcome)
     if outcome.status == "closed":
         db.execute("UPDATE job SET status = 'closed', updated_at = ? WHERE id = ?",
@@ -358,7 +370,8 @@ def attempt_one(db: Database, settings, job_id: str, *,
 def run(db: Database, settings, *, submit: bool | None = None,
         job_ids: list[str] | None = None, limit: int | None = None,
         confirm: str | None = None, force: bool = False,
-        dry_run: bool = False) -> dict[str, Any]:
+        dry_run: bool = False, headless: bool | None = None,
+        handoff_seconds: int | None = None) -> dict[str, Any]:
     """Fill the eligible ATS queue.
 
     ``dry_run`` only reports. ``submit`` defaults to ``apply.ats.submit``; a real
@@ -366,6 +379,10 @@ def run(db: Database, settings, *, submit: bool | None = None,
     queue uses).
     """
     config = ats_config(settings)
+    if headless is not None:
+        config["headless"] = bool(headless)
+    if handoff_seconds is not None:
+        config["handoff_seconds"] = max(0, int(handoff_seconds))
     wants_submit = bool(config["submit"] if submit is None else submit)
     if wants_submit and not dry_run and confirm != "SEND":
         raise ValueError("Submitting ATS forms requires confirm='SEND'.")

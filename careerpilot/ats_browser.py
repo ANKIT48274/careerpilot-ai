@@ -66,7 +66,7 @@ SUPPORTED = tuple(PROVIDER_HOSTS)
 
 # Hosts whose forms have been driven end to end; the others are detected and can
 # be switched on in configuration, but stay off until they are verified live.
-DEFAULT_PROVIDERS = ("greenhouse", "lever", "ashby", "workable", "smartrecruiters")
+DEFAULT_PROVIDERS = ("greenhouse", "lever", "ashby", "workable")
 
 CHROME_UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
              "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
@@ -97,8 +97,14 @@ CAPTCHA_MARKERS = (
     "div.h-captcha iframe",
 )
 
+SUBMIT_ERROR_TEXT = ("there was an error", "error uploading", "invalid file",
+                     "file type is not allowed", "please fix the", "something went wrong")
+
 HUMAN_CHECK_TEXT = ("verify you are human", "i'm not a robot", "i am not a robot",
-                    "confirm you are human")
+                    "confirm you are human", "verification required",
+                    "slide right to secure your access",
+                    "unusual activity from your device",
+                    "complete the security check")
 
 CLOSED_MARKERS = (
     "job you are looking for is no longer open",
@@ -171,6 +177,10 @@ def apply_url(url: str, provider: str | None = None) -> str:
     provider = provider or detect_provider(url)
     if provider == "lever" and not url.rstrip("/").endswith("/apply"):
         return url.rstrip("/") + "/apply"
+    if provider == "smartrecruiters" and "oneclick-ui" not in url and "oga=" not in url:
+        # The public Easy Apply form lives behind ?oga=true, which redirects to
+        # the oneclick-ui page; the posting page alone carries no form.
+        return url + ("&" if "?" in url else "?") + "oga=true"
     return url
 
 
@@ -429,17 +439,18 @@ def _open_form(page) -> None:
     """Open the application form when it sits behind an Apply button."""
     if _fillable_fields(page):
         return
-    for text in OPEN_FORM_BUTTONS:
-        try:
-            button = page.get_by_role("button", name=text, exact=False)
-            if button.count() and button.first.is_visible():
-                button.first.click(timeout=4000)
-                page.wait_for_timeout(2500)
-                _dismiss_overlays(page)
-                if _fillable_fields(page):
-                    return
-        except Exception:  # noqa: BLE001
-            continue
+    for role in ("button", "link"):
+        for text in OPEN_FORM_BUTTONS:
+            try:
+                control = page.get_by_role(role, name=text, exact=False)
+                if control.count() and control.first.is_visible():
+                    control.first.click(timeout=4000)
+                    page.wait_for_timeout(2500)
+                    _dismiss_overlays(page)
+                    if _fillable_fields(page):
+                        return
+            except Exception:  # noqa: BLE001
+                continue
     for href in ('a[href$="/apply"]', 'a[href*="/apply?"]', 'a[href*="/apply/"]'):
         try:
             link = page.locator(href).first
@@ -461,6 +472,32 @@ def _captcha_visible(page) -> str | None:
                     return selector
         except Exception:  # noqa: BLE001
             continue
+    return None
+
+
+def _form_unavailable(page) -> str | None:
+    """The board answered with a verification wall instead of the form."""
+    try:
+        body = _norm(page.evaluate("() => document.body ? document.body.innerText : ''"))
+    except Exception:  # noqa: BLE001
+        return None
+    for phrase in ("verification required", "slide right to secure your access",
+                   "an error occurred, please try again later",
+                   "unusual activity from your device"):
+        if phrase in body:
+            return phrase
+    return None
+
+
+def _submit_error(page) -> str | None:
+    """A visible form error the employer's page shows instead of a confirmation."""
+    try:
+        body = _norm(page.evaluate("() => document.body ? document.body.innerText : ''"))
+    except Exception:  # noqa: BLE001
+        return None
+    for phrase in SUBMIT_ERROR_TEXT:
+        if phrase in body:
+            return phrase
     return None
 
 
@@ -747,34 +784,53 @@ def _handle_groups(page, outcome: FormOutcome) -> None:
 
 # --------------------------------------------------------------------------
 # resume upload
+def _file_kind(info: dict[str, Any]) -> str:
+    """What a file input is for: the resume, a photo, or something else."""
+    text = _norm(" ".join(str(info.get(key, "")) for key in ("label", "name", "id", "accept")))
+    if re.search(r"resume|cv\b|curriculum", text):
+        return "resume"
+    if re.search(r"photo|avatar|picture|profile image|headshot", text) or "image/" in text:
+        return "photo"
+    return "other"
+
+
 def _upload_resume(page, resume: Path | None, outcome: FormOutcome) -> None:
+    """Attach the resume to the resume input, never to the photo input.
+
+    Workable puts an optional profile-photo upload before the resume, and a PDF
+    in the photo box fails validation on submit, so the choice is explicit.
+    """
     if resume is None:
         return
-    uploads = []
+    uploads: list[tuple[Any, dict[str, Any]]] = []
     for element in page.query_selector_all('input[type="file"]'):
         try:
             info = _field_info(element)
         except Exception:  # noqa: BLE001
             continue
-        if info["visible"] or not uploads:
-            uploads.append((element, info))
+        uploads.append((element, info))
     if not uploads:
         return
-    chosen = None
-    for element, info in uploads:
-        label = _norm(info["label"] + " " + info["name"])
-        if re.search(r"resume|cv|curriculum", label):
-            chosen = (element, info)
-            break
+
+    resumes = [item for item in uploads if _file_kind(item[1]) == "resume"]
+    others = [item for item in uploads if _file_kind(item[1]) == "other"]
+    chosen = (resumes or others or [None])[0]
     if chosen is None:
-        # The first required file input is the resume on every board we drive.
-        required = [item for item in uploads if item[1]["required"]]
-        chosen = (required or uploads)[0]
+        outcome.unanswered.append("resume upload: only a photo input was found")
+        return
+
     element, info = chosen
     try:
         element.set_input_files(str(resume))
         page.wait_for_timeout(3500)
-        outcome.filled.append(f"resume ({info['label'][:60] or 'file input'})")
+        attached = element.evaluate("el => (el.files ? el.files.length : 0)")
+        shown = element.evaluate(
+            "el => !!(el.offsetWidth || el.offsetHeight) || "
+            "(el.closest('div') ? !!el.closest('div').innerText.trim() : false)")
+        if not attached and shown:
+            outcome.unanswered.append("resume upload did not attach a file")
+            return
+        outcome.filled.append(f"resume ({info['label'][:60] or info['name'] or 'file input'})")
     except Exception as exc:  # noqa: BLE001
         outcome.unanswered.append(f"resume upload failed: {type(exc).__name__}")
 
@@ -993,8 +1049,20 @@ def fill_and_maybe_submit(url: str, *, contact: dict[str, str],
                           submit: bool = False, headless: bool = True,
                           audit_dir: Path | None = None,
                           timeout_ms: int = 45000,
-                          code_fetcher: Any | None = None) -> FormOutcome:
-    """Open a public form, fill it, optionally submit it."""
+                          code_fetcher: Any | None = None,
+                          profile_dir: Path | str | None = None,
+                          handoff_seconds: int = 0) -> FormOutcome:
+    """Open a public form, fill it, optionally submit it.
+
+    ``profile_dir`` reuses one real Chrome profile instead of a throwaway
+    browser. That is not a captcha trick: a profile with ordinary history and
+    cookies simply looks like the person it belongs to, so Cloudflare's score
+    stops escalating to a visible challenge.
+
+    ``handoff_seconds`` is the honest last step: the browser opens visibly, the
+    form is filled and submitted, and the candidate ticks the human-verification
+    box themselves. The run then waits for the employer's confirmation.
+    """
     provider = detect_provider(url)
     target = apply_url(url, provider)
     outcome = FormOutcome(provider=provider or "unknown", url=target, status="failed")
@@ -1010,17 +1078,30 @@ def fill_and_maybe_submit(url: str, *, contact: dict[str, str],
 
     manager = None
     browser = None
+    context = None
+    if handoff_seconds > 0:
+        headless = False            # a hand-off needs a window the person can see
     try:
         manager = sync_playwright().start()
-        try:
-            browser = manager.chromium.launch(channel="chrome", headless=headless)
-        except Exception:  # noqa: BLE001 - fall back to the bundled browser
-            browser = manager.chromium.launch(headless=headless)
-        context = browser.new_context(
-            user_agent=CHROME_UA, locale="en-IN", timezone_id="Asia/Kolkata",
-            viewport={"width": 1280, "height": 1600},
-        )
-        page = context.new_page()
+        if profile_dir is not None:
+            profile_path = Path(profile_dir)
+            profile_path.mkdir(parents=True, exist_ok=True)
+            context = manager.chromium.launch_persistent_context(
+                str(profile_path), channel="chrome", headless=headless,
+                locale="en-IN", timezone_id="Asia/Kolkata",
+                viewport={"width": 1280, "height": 1600}, user_agent=CHROME_UA,
+            )
+            page = context.pages[0] if context.pages else context.new_page()
+        else:
+            try:
+                browser = manager.chromium.launch(channel="chrome", headless=headless)
+            except Exception:  # noqa: BLE001 - fall back to the bundled browser
+                browser = manager.chromium.launch(headless=headless)
+            context = browser.new_context(
+                user_agent=CHROME_UA, locale="en-IN", timezone_id="Asia/Kolkata",
+                viewport={"width": 1280, "height": 1600},
+            )
+            page = context.new_page()
         page.set_default_timeout(timeout_ms)
         response = None
         for attempt in range(2):
@@ -1046,8 +1127,44 @@ def fill_and_maybe_submit(url: str, *, contact: dict[str, str],
                 return outcome
 
         _dismiss_overlays(page)
+        if not _fillable_fields(page):
+            _open_form(page)
+            # Single-page apps (SmartRecruiters oneclick-ui) paint the form a few
+            # seconds after the document, so give the fields time to appear.
+            for _ in range(20):
+                if _fillable_fields(page):
+                    break
+                page.wait_for_timeout(500)
+                _dismiss_overlays(page)
+        if not _fillable_fields(page):
+            unavailable = _form_unavailable(page)
+            if unavailable:
+                outcome.status = "blocked"
+                outcome.reason = ("the board shows a verification wall instead of the form "
+                                  f"({unavailable}); open this link by hand")
+                outcome.screenshots.append(_screenshot(page, audit_dir, "unavailable") or "")
+                _save_audit(audit_dir, outcome.to_dict())
+                return outcome
         adapter = ADAPTERS.get(provider, _fill_generic)
         adapter(page, contact, answers, resume, outcome)
+
+        if not outcome.filled and not outcome.unanswered:
+            unavailable = _form_unavailable(page) or "no form fields appeared"
+            outcome.status = "blocked"
+            outcome.reason = ("the form did not load "
+                              f"({unavailable}); open this link by hand")
+            outcome.screenshots.append(_screenshot(page, audit_dir, "unavailable") or "")
+            _save_audit(audit_dir, outcome.to_dict())
+            return outcome
+
+        human = _human_check(page) if handoff_seconds <= 0 else None
+        if human:
+            outcome.status = "blocked"
+            outcome.reason = ("human verification must be ticked by hand "
+                              f"({human}); the form was not submitted")
+            outcome.screenshots.append(_screenshot(page, audit_dir, "human-check") or "")
+            _save_audit(audit_dir, outcome.to_dict())
+            return outcome
 
         if outcome.unanswered:
             outcome.status = "blocked"
@@ -1066,7 +1183,7 @@ def fill_and_maybe_submit(url: str, *, contact: dict[str, str],
             _save_audit(audit_dir, outcome.to_dict())
             return outcome
 
-        human = _human_check(page)
+        human = _human_check(page) if handoff_seconds <= 0 else None
         if human:
             outcome.status = "blocked"
             outcome.reason = ("human verification (Cloudflare Turnstile) must be ticked by hand; "
@@ -1114,6 +1231,15 @@ def fill_and_maybe_submit(url: str, *, contact: dict[str, str],
         if after:
             outcome.screenshots.append(after)
 
+        if not confirmation and handoff_seconds > 0:
+            import sys
+
+            sys.stderr.write(
+                "\n  Browser khula hai: 'Verify you are human' tick karke Submit dabao. "
+                f"Main {handoff_seconds}s tak confirmation ka intezaar kar raha hoon...\n")
+            sys.stderr.flush()
+            confirmation = _wait_for_confirmation(page, timeout_ms=handoff_seconds * 1000)
+
         human = None if confirmation else _human_check(page)
         if human and not confirmation:
             # Cloudflare Turnstile arrives only after the click on some boards.
@@ -1128,7 +1254,11 @@ def fill_and_maybe_submit(url: str, *, contact: dict[str, str],
             outcome.confirmation = confirmation
         else:
             outcome.status = "blocked"
-            outcome.reason = outcome.reason or "submit clicked but no confirmation appeared"
+            error = _submit_error(page)
+            if error:
+                outcome.reason = f"form rejected the submission: {error}"
+            else:
+                outcome.reason = outcome.reason or "submit clicked but no confirmation appeared"
         _save_audit(audit_dir, outcome.to_dict())
         return outcome
     except Exception as exc:  # noqa: BLE001 - network/browser failures are reported, not raised
@@ -1138,7 +1268,9 @@ def fill_and_maybe_submit(url: str, *, contact: dict[str, str],
         return outcome
     finally:
         try:
-            if browser is not None:
+            if context is not None:
+                context.close()
+            elif browser is not None:
                 browser.close()
         finally:
             if manager is not None:

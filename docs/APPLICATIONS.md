@@ -172,6 +172,25 @@ Teamtailor, BambooHR, Personio, Pinpoint, Zoho Recruit and Keka. Detection and
 driving are separate: a family is only driven end to end once it is listed in
 `apply.ats.providers`, so an unverified board stays a manual link.
 
+SmartRecruiters stays out of the defaults: its public Easy Apply page answers an
+automated browser with a "slide right to secure your access" wall (or a
+degraded "an error occurred" page), so it is reported as a manual link instead
+of burning an attempt.
+
+### Human-in-the-loop run (`--handoff`)
+
+Boards like Workable only render the Cloudflare Turnstile checkbox after the
+submit click. `careerpilot apply ats --handoff 120` fills the form, clicks
+submit, leaves a visible Chrome window open and waits: the candidate ticks the
+box, the page confirms, and the run records `APPLIED` with the confirmation
+text. Nothing is ticked, solved or tricked by the bot.
+
+`apply.ats.profile_dir` keeps one real Chrome profile under the data directory
+instead of a throwaway browser. That is not a captcha bypass — a profile with
+ordinary history and cookies simply looks like the person it belongs to, so
+boards escalate to a visible challenge far less often. Set it to `off` to go
+back to a clean browser each run.
+
 | Gate | What it requires |
 | --- | --- |
 | `form_provider` | the URL is one of the supported public form hosts |

@@ -246,13 +246,24 @@ apply:
   ats:
     enabled: true
     submit: true
-    providers: ["greenhouse", "lever", "ashby", "workable", "smartrecruiters"]
+    # smartrecruiters is detected but stays off: its Easy Apply page answers an
+    # automated browser with a "slide right" verification wall, so it is a
+    # manual link rather than a wasted attempt.
+    providers: ["greenhouse", "lever", "ashby", "workable"]
     min_score: 55
     focus_min_score: 45
     daily_limit: 10
     cooldown_hours: 12
     headless: true
     timeout_seconds: 90
+    # One reusable Chrome profile under the data dir. Not a captcha trick: a
+    # profile with normal history and cookies looks like the person it belongs
+    # to, so Cloudflare escalates to a visible challenge far less often. Set to
+    # "off" to go back to a throwaway browser.
+    profile_dir: ""
+    # 0 = stop when a human check appears. Give a number of seconds to leave the
+    # window open and wait while the candidate ticks the box themselves.
+    handoff_seconds: 0
 
 scheduler:
   enabled: false            # never auto-enabled; requires explicit CLI approval

@@ -85,7 +85,9 @@ Never put secrets in `config/*.yaml`. Never commit `.env`.
 | `answers` | `{}` | truthful answers to recurring form questions, e.g. `current_ctc` |
 | `ats.enabled` | `true` | allow the public-form auto-apply queue |
 | `ats.submit` | `true` | click submit; `false` fills and stops |
-| `ats.providers` | greenhouse, lever, ashby, workable, smartrecruiters | public form hosts that may be driven; other detected families stay manual |
+| `ats.providers` | greenhouse, lever, ashby, workable | public form hosts that may be driven; other detected families stay manual |
+| `ats.profile_dir` | `""` (data dir `browser-profile`) | one reusable Chrome profile; `off` disables it |
+| `ats.handoff_seconds` | `0` | keep the window open this long so the candidate ticks a human check |
 | `ats.min_score` | `55` | score floor for non-focus roles |
 | `ats.focus_min_score` | `45` | score floor for the candidate's focus roles |
 | `ats.daily_limit` | `10` | submitted forms per day |

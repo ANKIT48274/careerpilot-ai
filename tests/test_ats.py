@@ -36,6 +36,13 @@ class TestProviderDetection:
                     "https://www.rubrik.com/company/careers/job.8366954?gh_jid=8366954"):
             assert detect_provider(url) is None, url
 
+    def test_smartrecruiters_form_lives_behind_oga(self):
+        url = "https://jobs.smartrecruiters.com/Eurofins/744000163136698-x"
+        assert apply_url(url) == url + "?oga=true"
+        oneclick = "https://jobs.smartrecruiters.com/oneclick-ui/company/Eurofins/publication/abc"
+        assert apply_url(oneclick) == oneclick
+        assert "smartrecruiters" not in DEFAULT_PROVIDERS
+
     def test_workable_and_smartrecruiters_are_public_forms(self):
         assert detect_provider("https://jobs.workable.com/view/nX7K9MKYDsP54QABqEQa9f/job") == "workable"
         assert detect_provider("https://apply.workable.com/breachlock/j/nX7K9MKYDsP54QABqEQa9f/") == "workable"

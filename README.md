@@ -53,8 +53,7 @@ is a documented, read-only CLI projection plus a manual job-packet handoff.
 - Local-only by default: the dashboard binds to `127.0.0.1`, data lives outside
   the source tree, files are created with private permissions.
 - No application is submitted through a private ATS API, and no portal account
-  is connected. Public Greenhouse, Lever, Ashby, Workable and SmartRecruiters
-  forms can be filled and
+  is connected. Public Greenhouse, Lever, Ashby and Workable forms can be filled and
   submitted in a real browser; an unknown required question or a CAPTCHA stops
   that job instead of guessing. Outreach defaults to `draft_only`; email
   applications default to `approval_required`, which needs an approved draft, an

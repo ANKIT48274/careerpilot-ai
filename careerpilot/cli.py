@@ -1163,7 +1163,9 @@ def cmd_apply(args) -> int:
                 db, settings,
                 submit=False if args.no_submit else args.submit,
                 job_ids=args.job, limit=args.limit, confirm=args.confirm,
-                force=args.force, dry_run=args.dry_run)
+                force=args.force, dry_run=args.dry_run,
+                headless=None if not args.headed else False,
+                handoff_seconds=args.handoff)
         except ValueError as exc:
             raise CLIError(str(exc)) from exc
         if args.json:
@@ -2144,6 +2146,10 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--confirm", help="Required phrase SEND for a real submit")
     q.add_argument("--dry-run", action="store_true", help="Report candidates; open no browser")
     q.add_argument("--force", action="store_true", help="Ignore the 12h retry cooldown")
+    q.add_argument("--headed", action="store_true",
+                   help="Show the browser window instead of running hidden")
+    q.add_argument("--handoff", type=int, default=None, metavar="SECONDS",
+                   help="Leave the window open so you tick the human check; wait this long")
     _add_json_flag(q); q.set_defaults(fn=cmd_apply)
     q = sp.add_parser("ats-record", help="Record a confirmed ATS submission the bot did not recognise")
     q.add_argument("job_id")
