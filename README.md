@@ -78,7 +78,7 @@ A real terminal session in a throwaway data directory: init, environment check,
 sample import, job list, policy gates, schedule, daily digest. No account, no
 network, no real data.
 
-- [MP4 version](docs/demo/careerpilot-demo.mp4) (playable, 1 MB)
+- [MP4 version](https://github.com/ANKIT48274/careerpilot-ai/releases/download/demo-2026-11-23/careerpilot-demo.mp4) (1 MB, plays in the browser)
 - Regenerate it with `./scripts/record-demo.sh` (Xvfb + xterm + ffmpeg)
 
 ## Requirements
