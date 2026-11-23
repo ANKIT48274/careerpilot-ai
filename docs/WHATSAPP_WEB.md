@@ -37,6 +37,10 @@ python3 scripts/careerpilot notify whatsapp-web send --confirm SEND
 The browser profile lives at `~/.local/share/careerpilot/whatsapp-web` and is
 mode `0700`-style private; the login marker file is `0600`.
 
+The sender uses the installed **Google Chrome** (`channel="chrome"`) because
+WhatsApp Web refuses the bundled Chromium build. If Chrome is missing it falls
+back to Chromium and the send will fail loudly.
+
 ## Daily run
 
 `config/settings.yaml`:

@@ -190,7 +190,7 @@ notifications:
   dashboard: true
   desktop: true             # uses notify-send when available
   email: false              # not configured; sending requires approved SMTP setup
-  whatsapp_web: false       # local WhatsApp Web text to your own number; needs a one-time QR login
+  whatsapp_web: true        # local WhatsApp Web text to your own number; needs a one-time QR login
 
 security:
   block_private_networks: true

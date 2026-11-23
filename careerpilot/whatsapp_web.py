@@ -34,10 +34,13 @@ MARKER_NAME = "careerpilot-whatsapp.json"
 WEB_URL = "https://web.whatsapp.com"
 MAX_TEXT = 6000
 
-COMPOSER = 'footer div[contenteditable="true"], div[role="textbox"][contenteditable="true"]'
-CHAT_LIST = '#pane-side, div[aria-label="Chat list"], div[role="grid"]'
+COMPOSER = 'footer div[contenteditable="true"], div[aria-label="Type a message"]'
+CHAT_LIST = '#pane-side, div[aria-label="Chat list"]'
+NEW_CHAT = '[aria-label="New chat"]'
+SEARCH = 'input[aria-label="Search name, number or @username"], input[aria-label="Search or start a new chat"]'
+RESULT = 'div[role="listitem"], div[role="button"][tabindex="0"]'
 QR_MARK = 'canvas[aria-label*="Scan"], div[data-ref]'
-INVALID_NUMBER = re.compile(r"phone number shared via url is invalid|invalid phone number", re.I)
+INVALID_NUMBER = re.compile(r"phone number shared via url is invalid|invalid phone number|no results found", re.I)
 
 
 class WhatsAppWebError(RuntimeError):
@@ -103,11 +106,19 @@ def _browser():
     return sync_playwright()
 
 
+def _launch(pw, *, headless: bool):
+    """Prefer the installed Google Chrome; WhatsApp Web blocks bundled Chromium."""
+    options = dict(headless=headless, args=["--no-first-run", "--window-size=1280,900"])
+    try:
+        return pw.chromium.launch_persistent_context(str(PROFILE_ROOT), channel="chrome", **options)
+    except Exception:  # noqa: BLE001 - fall back when Chrome is not installed
+        return pw.chromium.launch_persistent_context(str(PROFILE_ROOT), **options)
+
+
 def login(*, timeout_s: int = 240, headless: bool = False) -> dict[str, Any]:
     """Open WhatsApp Web so the candidate can scan the QR code once."""
     with _browser() as pw:
-        context = pw.chromium.launch_persistent_context(
-            str(PROFILE_ROOT), headless=headless, args=["--no-first-run"])
+        context = _launch(pw, headless=headless)
         page = context.pages[0] if context.pages else context.new_page()
         page.goto(WEB_URL, wait_until="domcontentloaded")
         logged_in = False
@@ -144,38 +155,44 @@ def send_text(text: str, *, headless: bool = True, timeout_s: int = 90) -> dict[
     if not _read_marker().get("logged_in"):
         raise WhatsAppWebError("no saved WhatsApp Web session; run: careerpilot notify whatsapp-web login")
 
-    url = f"{WEB_URL}/send?phone={number}"
     with _browser() as pw:
-        context = pw.chromium.launch_persistent_context(
-            str(PROFILE_ROOT), headless=headless, args=["--no-first-run"])
+        context = _launch(pw, headless=headless)
         page = context.pages[0] if context.pages else context.new_page()
         try:
-            page.goto(url, wait_until="domcontentloaded")
-            if not _composer_ready(page, timeout_s * 1000):
-                page_text = (page.inner_text("body") or "")[:400]
-                if INVALID_NUMBER.search(page_text):
-                    raise WhatsAppWebError(
-                        f"WhatsApp Web says this number is invalid: {mask(number)}")
+            page.goto(WEB_URL, wait_until="domcontentloaded")
+            try:
+                page.wait_for_selector(CHAT_LIST, timeout=timeout_s * 1000)
+            except Exception as exc:  # noqa: BLE001
                 raise WhatsAppWebError(
-                    "WhatsApp Web did not show the message box; the session may have "
-                    "expired. Run: careerpilot notify whatsapp-web login")
-            if INVALID_NUMBER.search(page.inner_text("body") or ""):
+                    "WhatsApp Web did not load the chat list; the session may have "
+                    "expired. Run: careerpilot notify whatsapp-web login") from exc
+
+            page.locator(NEW_CHAT).first.click()
+            search = page.locator(SEARCH).first
+            search.wait_for(timeout=15000)
+            search.fill(number)
+            page.wait_for_timeout(2500)
+            results = page.locator(RESULT)
+            if results.count() == 0:
                 raise WhatsAppWebError(
-                    f"WhatsApp Web says this number is invalid: {mask(number)}")
+                    f"no WhatsApp chat found for {mask(number)}; check the number")
+            results.first.click()
+            if not _composer_ready(page, 20000):
+                raise WhatsAppWebError("the chat opened but the message box did not appear")
+
             composer = page.locator(COMPOSER).first
             composer.click()
             page.keyboard.insert_text(body)
             page.wait_for_timeout(400)
             page.keyboard.press("Enter")
             page.wait_for_timeout(2500)
-            remaining = (composer.inner_text() or "").strip()
+            remaining = (composer.text_content() or "").strip()
             if remaining:
-                # Enter did not submit (rare); try the send button once.
                 button = page.locator('button[aria-label="Send"], span[data-icon="send"]').first
                 if button.count():
                     button.click()
                     page.wait_for_timeout(2000)
-                    remaining = (composer.inner_text() or "").strip()
+                    remaining = (composer.text_content() or "").strip()
             if remaining:
                 raise WhatsAppWebError("message did not leave the composer")
             _write_marker(logged_in=True, last_sent_at=now_iso(), last_number=mask(number))

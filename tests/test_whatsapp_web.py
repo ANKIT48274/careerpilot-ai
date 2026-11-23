@@ -16,8 +16,9 @@ class TestNumberHandling:
         assert masked.endswith("8282")
         assert "0354" not in masked
 
-    def test_missing_number_is_reported(self, monkeypatch):
+    def test_missing_number_is_reported(self, monkeypatch, tmp_path):
         monkeypatch.delenv(whatsapp_web.NUMBER_FLAG, raising=False)
+        monkeypatch.setattr(whatsapp_web, "PROFILE_ROOT", tmp_path / "wa")
         assert whatsapp_web.configured_number() == ""
         state = whatsapp_web.status()
         assert state["number_configured"] is False
@@ -74,6 +75,7 @@ class TestSchedulerHook:
     def test_skipped_when_switched_off(self, db, settings):
         from careerpilot.scheduler import _notify_whatsapp_web
 
+        settings.settings.setdefault("notifications", {})["whatsapp_web"] = False
         data = _notify_whatsapp_web(db, settings)
         assert data["status"] == "skipped"
         assert "off" in data["reason"]
