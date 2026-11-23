@@ -38,12 +38,13 @@ from .focus import is_focus_title
 from .matching import stored_match
 from .tracker import create_application, transition
 
-from .ats_browser import SUPPORTED, apply_url, detect_provider, fill_and_maybe_submit
+from .ats_browser import (DEFAULT_PROVIDERS, SUPPORTED, apply_url, detect_provider,
+                          fill_and_maybe_submit)
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "enabled": False,
     "submit": False,
-    "providers": list(SUPPORTED),
+    "providers": list(DEFAULT_PROVIDERS),
     "min_score": 55.0,
     "focus_min_score": 45.0,
     "daily_limit": 10,

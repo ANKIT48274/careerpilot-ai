@@ -161,9 +161,16 @@ careerpilot apply run --dry-run          # reports every candidate and its block
 ## ATS auto-apply
 
 Greenhouse (`job-boards.greenhouse.io`, `boards.greenhouse.io`), Lever
-(`jobs.lever.co`) and Ashby (`jobs.ashbyhq.com`) publish the application form
-itself. `careerpilot apply ats` fills those forms with the candidate's own
-details and, when asked, submits them.
+(`jobs.lever.co`), Ashby (`jobs.ashbyhq.com`), Workable (`jobs.workable.com`,
+`apply.workable.com`) and SmartRecruiters (`jobs.smartrecruiters.com`, public
+Easy Apply) publish the application form itself. `careerpilot apply ats` fills
+those forms with the candidate's own details and, when asked, submits them.
+
+Thirteen ATS families are detected (`PROVIDER_HOSTS` in
+`careerpilot/ats_browser.py`): the five above plus Recruitee, Breezy,
+Teamtailor, BambooHR, Personio, Pinpoint, Zoho Recruit and Keka. Detection and
+driving are separate: a family is only driven end to end once it is listed in
+`apply.ats.providers`, so an unverified board stays a manual link.
 
 | Gate | What it requires |
 | --- | --- |
@@ -178,13 +185,24 @@ details and, when asked, submits them.
 
 What it does with the form:
 
-1. fills first/last name, email, country, phone, the resume and the LinkedIn URL;
-2. answers recurring questions only from `apply.answers` (for example
-   `current_ctc`); an unknown **required** question stops the job and is reported
-   back instead of being guessed;
-3. clicks submit, then handles the employer's emailed security code by reading
+1. opens the form behind an "Apply now" button, dismisses cookie/consent walls
+   by exact button name (a substring match on `ok` would open "Cookies
+   settings"), and resolves a real label for every control — the label element,
+   `aria-labelledby`, or the nearest wrapper that holds that control and nothing
+   else, so one field never inherits its neighbour's question;
+2. fills first/last name, email, country, phone, city/state/postcode, the resume
+   and the LinkedIn/GitHub/portfolio links, and matches `<select>` options by
+   text;
+3. handles radio and checkbox groups: the question comes from the heading above
+   the options, equal-opportunity questions pick "decline to answer", and
+   consent/privacy boxes are ticked only where the text says so;
+4. answers recurring questions only from `apply.answers` (`current_ctc`,
+   `expected_ctc`, `years_experience`, ...); an unknown **required** question
+   stops the job and is reported back instead of being guessed. An address
+   field falls back to city/state/country — a street line is never invented;
+5. clicks submit, then handles the employer's emailed security code by reading
    that one message from the connected Gmail inbox and typing the code back;
-4. records `APPLIED` only after the employer's confirmation page, with a
+6. records `APPLIED` only after the employer's confirmation page, with a
    screenshot and the confirmation text as evidence.
 
 A CAPTCHA challenge is never solved, farmed or bypassed: the attempt is marked

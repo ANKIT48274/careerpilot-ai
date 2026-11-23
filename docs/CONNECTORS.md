@@ -10,6 +10,7 @@ CAPTCHA bypass, no scraping of restricted platforms, and no mass requests.
 | `greenhouse` | `https://boards-api.greenhouse.io/v1/boards/{token}/jobs` + job detail | None | Public board API |
 | `lever` | `https://api.lever.co/v0/postings/{token}?mode=json` | None | Public postings API |
 | `ashby` | `https://api.ashbyhq.com/posting-api/job-board/{token}` | None | Large payloads (OpenAI ~14 MB) |
+| `workable` | `https://jobs.workable.com/api/v1/jobs?query=..&location=India` | None | Keyword search, 20 per page, `nextPageToken` |
 | `careers_page` | Official company careers HTML | None | JSON-LD `JobPosting` first, anchor fallback |
 | `feed` | Candidate-supplied RSS/Atom alert URL | User-provided private URL | Permission-based |
 | `manual` | Pasted public job URL or structured file | None | Restricted hosts refused |
@@ -18,6 +19,14 @@ All requests are validated by the SSRF guard (`careerpilot/urls.py`): HTTP(S)
 only, no credentials in the URL, standard ports only, private/link-local/
 loopback/metadata addresses rejected, DNS re-checked on resolution. Responses
 are size-capped and time-limited.
+
+### Workable keyword search
+
+Workable publishes the application form on its own board, so a job found here
+needs no company token and its `application_url` can be driven by
+`careerpilot apply ats`. The API rejects `limit` above 20 (`{"limit":"Must be
+less than or equal to 20"}`) and paginates with `nextPageToken`; the connector
+walks up to three pages per keyword. Enabled with `search.workable_search`.
 
 ## Verified boards (2026-11-17, extended 2026-11-23)
 

@@ -8,6 +8,7 @@ from .feeds import FeedConnector
 from .greenhouse import GreenhouseConnector
 from .lever import LeverConnector
 from .linkedin_guest import LinkedInGuestConnector
+from .workable import WorkableConnector
 from .manual import ManualImportConnector, RestrictedPlatformError, detect_restricted_platform
 
 CONNECTORS: dict[str, type[BaseConnector]] = {
@@ -18,13 +19,14 @@ CONNECTORS: dict[str, type[BaseConnector]] = {
     "feed": FeedConnector,
     "manual": ManualImportConnector,
     "linkedin_guest": LinkedInGuestConnector,
+    "workable": WorkableConnector,
 }
 
 __all__ = [
     "BaseConnector", "ConnectorHealth", "FetchError", "PublicHTTPClient", "title_matches",
     "CONNECTORS", "get_connector", "GreenhouseConnector", "LeverConnector", "AshbyConnector",
     "CareersPageConnector", "FeedConnector", "ManualImportConnector",
-    "LinkedInGuestConnector",
+    "LinkedInGuestConnector", "WorkableConnector",
     "RestrictedPlatformError", "detect_restricted_platform",
 ]
 

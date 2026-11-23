@@ -9,7 +9,8 @@ is a documented, read-only CLI projection plus a manual job-packet handoff.
 
 ## What it does
 
-- Discovers public job postings from Greenhouse, Lever, Ashby, official careers
+- Discovers public job postings from Greenhouse, Lever, Ashby, Workable keyword
+  search, official careers
   pages (HTML / JSON-LD), candidate-supplied RSS/Atom alert feeds, and manual
   URL import.
 - Filters postings against the candidate's real preferences: 62 role titles
@@ -52,7 +53,8 @@ is a documented, read-only CLI projection plus a manual job-packet handoff.
 - Local-only by default: the dashboard binds to `127.0.0.1`, data lives outside
   the source tree, files are created with private permissions.
 - No application is submitted through a private ATS API, and no portal account
-  is connected. Public Greenhouse, Lever and Ashby forms can be filled and
+  is connected. Public Greenhouse, Lever, Ashby, Workable and SmartRecruiters
+  forms can be filled and
   submitted in a real browser; an unknown required question or a CAPTCHA stops
   that job instead of guessing. Outreach defaults to `draft_only`; email
   applications default to `approval_required`, which needs an approved draft, an
@@ -147,7 +149,7 @@ Use `--json` before the subcommand for machine-readable output:
 ```
 careerpilot-ai/
 ├── careerpilot/            # application package (CLI, DB, connectors, web)
-│   ├── connectors/         # Greenhouse, Lever, Ashby, careers, feeds, manual
+│   ├── connectors/         # Greenhouse, Lever, Ashby, Workable, careers, feeds, manual
 │   └── web/                # FastAPI dashboard, templates, static assets
 ├── integrations/
 │   └── resume_harness/     # read-only connector + manual handoff
@@ -201,7 +203,8 @@ Gmail OAuth, approval-gated sending, reply detection and job-alert ingestion are
 implemented; the live connection still needs your Desktop-app OAuth client and
 consent. WhatsApp notifications are implemented but disabled until a Meta app
 and approved templates exist. The scheduler and rule-based sending are disabled
-until you explicitly enable them. Public ATS forms (Greenhouse, Lever, Ashby)
+until you explicitly enable them. Public ATS forms (Greenhouse, Lever, Ashby,
+Workable, SmartRecruiters)
 can be filled and submitted; Naukri, LinkedIn Easy Apply and Indeed need a
 signed-in account and stay manual by design.
 

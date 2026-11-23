@@ -242,6 +242,88 @@ def _scan_linkedin_guest(db: Database, settings, prefs: dict[str, Any],
             _record_scan(db, source_id, started, "error", failed=1, error=message)
 
 
+def _scan_workable(db: Database, settings, prefs: dict[str, Any],
+                   client: PublicHTTPClient, max_jobs: int, dry_run: bool,
+                   summary: dict[str, Any]) -> None:
+    """Discover jobs from the public Workable search (no login involved)."""
+    from .connectors.base import title_matches
+    from .connectors.workable import WorkableConnector, job_to_discovered
+
+    roles = prefs.get("roles", []) or []
+    keywords = [str(k) for k in (settings.get("search.workable_keywords") or roles[:4])
+                if str(k).strip()]
+    if not keywords:
+        return
+    location = str(settings.get("search.workable_location", "India"))
+    per_keyword = int(settings.get("search.workable_per_keyword", 50))
+    exclude = settings.get("search.title_exclude_tokens", [])
+    connector = WorkableConnector(client=client)
+    source_id = f"workable:{location}"
+    started = now_iso()
+    t0 = time.monotonic()
+    try:
+        seen: dict[str, DiscoveredJob] = {}
+        for keyword in keywords:
+            try:
+                cards = _retry(settings, connector.search, keyword, location, per_keyword)
+            except Exception as exc:  # noqa: BLE001 - one keyword must not stop the rest
+                summary["errors"].append(f"{source_id}: {keyword}: {str(exc)[:160]}")
+                continue
+            for card in cards:
+                url = str(card.get("url") or "")
+                if url and url not in seen:
+                    seen[url] = card
+        relevant = [card for card in seen.values()
+                    if title_matches(str(card.get("title") or ""), roles or keywords, exclude)]
+        new = updated = dup = failed = filtered = 0
+        if not dry_run:
+            for card in relevant[:max_jobs]:
+                raw = job_to_discovered(card)
+                normalized = normalize_job(raw, preferences=prefs)
+                if _exceeds_experience(normalized, prefs):
+                    filtered += 1
+                    continue
+                if _outside_location_scope(normalized):
+                    filtered += 1
+                    continue
+                normalized.company_id = ensure_company(db, normalized.company_name)
+                try:
+                    outcome = store_job(db, normalized)
+                    save_requirements(db, outcome["job_id"],
+                                      extract_requirements(normalized.description, normalized.title))
+                except Exception as exc:  # noqa: BLE001 - one bad record must not abort
+                    failed += 1
+                    summary["errors"].append(f"{source_id}: store failed: {exc}")
+                    continue
+                if outcome["action"] == "new":
+                    new += 1
+                elif outcome["action"] == "updated":
+                    updated += 1
+                else:
+                    dup += 1
+        duration = int((time.monotonic() - t0) * 1000)
+        summary["new"] += new
+        summary["updated"] += updated
+        summary["duplicates"] += dup
+        summary["failed"] += failed
+        summary["filtered"] += filtered
+        summary["sources"].append({
+            "source": source_id, "kind": "workable", "company": "Workable search",
+            "seen": len(seen), "new": new, "updated": updated, "duplicates": dup,
+            "filtered": filtered, "failed": failed, "status": "ok", "duration_ms": duration,
+        })
+        if not dry_run:
+            _record_scan(db, source_id, started, "ok", seen=len(seen), new=new,
+                         updated=updated, failed=failed, duration_ms=duration)
+    except Exception as exc:  # noqa: BLE001 - discovery failure must not kill the run
+        message = str(exc)[:400]
+        summary["errors"].append(f"{source_id}: {message}")
+        summary["sources"].append({"source": source_id, "kind": "workable",
+                                   "seen": 0, "new": 0, "status": "error", "error": message})
+        if not dry_run:
+            _record_scan(db, source_id, started, "error", failed=1, error=message)
+
+
 def scan_jobs(
     db: Database,
     settings,
@@ -341,6 +423,11 @@ def scan_jobs(
     if (not source_kinds or "linkedin_guest" in source_kinds) and \
             bool(settings.get("search.linkedin_guest", True)):
         _scan_linkedin_guest(db, settings, prefs, client, max_jobs, dry_run, summary)
+
+    # Public Workable search: keyword boards whose application form is public.
+    if (not source_kinds or "workable" in source_kinds) and \
+            bool(settings.get("search.workable_search", True)):
+        _scan_workable(db, settings, prefs, client, max_jobs, dry_run, summary)
 
     # Candidate-supplied alert feeds
     if not source_kinds or "feed" in source_kinds:

@@ -85,7 +85,7 @@ Never put secrets in `config/*.yaml`. Never commit `.env`.
 | `answers` | `{}` | truthful answers to recurring form questions, e.g. `current_ctc` |
 | `ats.enabled` | `true` | allow the public-form auto-apply queue |
 | `ats.submit` | `true` | click submit; `false` fills and stops |
-| `ats.providers` | greenhouse, lever, ashby | public form hosts that may be driven |
+| `ats.providers` | greenhouse, lever, ashby, workable, smartrecruiters | public form hosts that may be driven; other detected families stay manual |
 | `ats.min_score` | `55` | score floor for non-focus roles |
 | `ats.focus_min_score` | `45` | score floor for the candidate's focus roles |
 | `ats.daily_limit` | `10` | submitted forms per day |
@@ -122,6 +122,15 @@ never part of this YAML file, never printed and never committed.
 | `desktop` | `true` | `notify-send` when available |
 | `email` | `false` | Email notifications are not configured |
 | `whatsapp_web` | `false` | Local WhatsApp Web text to your own number (see `docs/WHATSAPP_WEB.md`) |
+
+### `search` Workable keys
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `workable_search` | `true` | run the public Workable keyword search during a scan |
+| `workable_keywords` | penetration tester, VAPT, AI security, security analyst | one search per keyword (falls back to the first four saved roles) |
+| `workable_location` | `India` | location passed to the search |
+| `workable_per_keyword` | `40` | results per keyword, fetched 20 at a time |
 
 ### `search` LinkedIn guest keys
 

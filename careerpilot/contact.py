@@ -26,7 +26,8 @@ from typing import Any
 CONTACT_REL = Path("secrets") / "contact.json"
 FIELDS = (
     "first_name", "last_name", "full_name", "email", "phone",
-    "country", "city", "linkedin", "github", "portfolio", "current_company",
+    "country", "state", "city", "postcode", "address",
+    "linkedin", "github", "portfolio", "current_company",
 )
 REQUIRED = ("full_name", "email")
 
@@ -84,6 +85,21 @@ def _from_preferences(db) -> dict[str, str]:
     profile_url = _clean(linkedin.get("profile_url"))
     if profile_url:
         derived["linkedin"] = profile_url
+
+    # The candidate's own primary search location is a real place, not an
+    # invented street address; a street line is never derived.
+    from .store import candidate_preferences
+
+    locations = candidate_preferences(db).get("locations") or []
+    home = next((loc for loc in locations if isinstance(loc, dict) and loc.get("priority") == 1),
+                locations[0] if locations else None)
+    if isinstance(home, dict):
+        if _clean(home.get("region")):
+            derived.setdefault("state", _clean(home.get("region")))
+        if _clean(home.get("city")):
+            derived.setdefault("city", _clean(home.get("city")))
+        if _clean(home.get("country")):
+            derived.setdefault("country", _clean(home.get("country")))
     return derived
 
 

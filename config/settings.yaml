@@ -150,6 +150,17 @@ search:
     - "cyber security intern"
   linkedin_pages: 1
   linkedin_detail_limit: 12
+  # Public Workable search: keyword boards whose apply form is public, so every
+  # job found here can be filled without an account. 20 results per page.
+  workable_search: true
+  workable_location: "India"
+  # Keywords default to the first four saved roles when this list is empty.
+  workable_keywords:
+    - "penetration tester"
+    - "VAPT"
+    - "AI security"
+    - "security analyst"
+  workable_per_keyword: 40
   title_filter_enabled: true
   # Tokens that make a title clearly irrelevant even if it shares a role keyword.
   title_exclude_tokens: ["director", "vp ", "vice president", "head of", "principal", "staff engineer",
@@ -221,13 +232,18 @@ apply:
   # actually said; a question with no answer here stays for the candidate.
   answers:
     current_ctc: "1.5 lakh"
-  # Public ATS forms (Greenhouse, Lever, Ashby) can be filled and submitted
-  # without an account. `submit: true` lets the daily run click submit; it still
-  # needs the enabled rule_based policy and the one-run SEND authorisation.
+    expected_ctc: "1.5 lakh"
+    years_experience: "0.6"
+    # notice_period is deliberately absent: the candidate has not stated one,
+    # so a form that asks for it stays blocked instead of guessing.
+  # Public ATS forms can be filled and submitted without an account. `submit:
+  # true` lets the daily run click submit; it still needs the enabled rule_based
+  # policy and the one-run SEND authorisation. Providers not listed here are
+  # still detected, they just stay manual links.
   ats:
     enabled: true
     submit: true
-    providers: ["greenhouse", "lever", "ashby"]
+    providers: ["greenhouse", "lever", "ashby", "workable", "smartrecruiters"]
     min_score: 55
     focus_min_score: 45
     daily_limit: 10

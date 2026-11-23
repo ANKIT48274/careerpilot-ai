@@ -7,7 +7,9 @@ import pytest
 
 from careerpilot import ats
 from careerpilot.ats_browser import (
+    DEFAULT_PROVIDERS,
     FormOutcome,
+    SUPPORTED,
     answer_for,
     apply_url,
     detect_provider,
@@ -33,6 +35,11 @@ class TestProviderDetection:
                     "https://in.indeed.com/viewjob?jk=4b68e0ef4950873b",
                     "https://www.rubrik.com/company/careers/job.8366954?gh_jid=8366954"):
             assert detect_provider(url) is None, url
+
+    def test_workable_and_smartrecruiters_are_public_forms(self):
+        assert detect_provider("https://jobs.workable.com/view/nX7K9MKYDsP54QABqEQa9f/job") == "workable"
+        assert detect_provider("https://apply.workable.com/breachlock/j/nX7K9MKYDsP54QABqEQa9f/") == "workable"
+        assert detect_provider("https://jobs.smartrecruiters.com/Eurofins/744000163136698-x") == "smartrecruiters"
 
     def test_lever_form_url_is_the_apply_page(self):
         url = "https://jobs.lever.co/cred/abc"
@@ -87,7 +94,9 @@ class TestConfig:
     def test_defaults_are_conservative(self):
         config = ats.DEFAULT_CONFIG
         assert config["submit"] is False
-        assert config["providers"] == ["greenhouse", "lever", "ashby"]
+        # Only boards whose form has been driven end to end are on by default.
+        assert config["providers"] == list(DEFAULT_PROVIDERS)
+        assert set(config["providers"]) <= set(SUPPORTED)
 
     def test_settings_override(self, settings):
         settings.settings["apply"]["ats"] = {"submit": True, "daily_limit": 4,
@@ -255,3 +264,74 @@ class TestBrowserHelpers:
         assert page.input_value("#ctc") == "1.5 lakh"
         assert any("years of experience" in item.lower() for item in outcome.unanswered)
         assert page.input_value("#why") == ""
+
+    def test_group_question_comes_from_the_heading_not_the_option(self, page):
+        from careerpilot.ats_browser import _groups
+
+        page.set_content("""
+            <div class="field">
+              <div class="label">* Do you have any of the following certifications?</div>
+              <div class="group">
+                <label class="item"><input type="checkbox" name="certs" value="OSCP"> OSCP</label>
+                <label class="item"><input type="checkbox" name="certs" value="CRTP"> CRTP</label>
+              </div>
+            </div>""")
+        groups = _groups(page, "checkbox")
+        assert len(groups) == 1
+        assert "Do you have any of the following certifications?" in groups[0]["question"]
+        assert [option["text"] for option in groups[0]["options"]] == ["OSCP", "CRTP"]
+
+    def test_equal_opportunity_question_is_declined_not_answered(self, page):
+        from careerpilot.ats_browser import _handle_groups
+
+        page.set_content("""
+            <fieldset>
+              <legend>Gender</legend>
+              <label><input type="radio" name="gender" value="m"> Male</label>
+              <label><input type="radio" name="gender" value="d"> Decline to answer</label>
+            </fieldset>""")
+        outcome = FormOutcome(provider="workable", url="x", status="filled")
+        _handle_groups(page, outcome)
+        assert page.is_checked('input[value="d"]')
+        assert not page.is_checked('input[value="m"]')
+
+
+class TestAddressAnswers:
+    def test_address_falls_back_to_a_real_place_never_a_street(self):
+        contact = {"city": "Indore", "state": "Madhya Pradesh", "country": "India"}
+        assert answer_for("Address*", contact, {}) == "Indore, Madhya Pradesh, India"
+        assert answer_for("Street address", {"address": "12 Real Road"}, {}) == "12 Real Road"
+
+    def test_unanswered_question_returns_nothing(self):
+        assert answer_for("Total years of experience in cybersecurity", {}, {}) is None
+        assert answer_for("Expected CTC", {}, {"expected_ctc": "1.5 lakh"}) == "1.5 lakh"
+
+    def test_country_is_never_guessed(self):
+        assert answer_for("Country", {}, {}) is None
+
+
+class TestWorkableConnector:
+    def test_job_maps_to_a_discovered_job(self):
+        from careerpilot.connectors.workable import job_to_discovered
+
+        raw = {
+            "id": "abc", "title": "Penetration Tester (AEV)",
+            "url": "https://jobs.workable.com/view/abc/penetration-tester",
+            "description": "<p>Test web apps.</p>", "requirementsSection": "",
+            "department": "Security", "employmentType": "Full-time",
+            "created": "2026-11-20T08:00:00.000Z", "workplace": "hybrid",
+            "company": {"id": "c1", "title": "BreachLock"},
+            "location": {"city": "Pune", "subregion": "Maharashtra", "countryName": "India"},
+        }
+        job = job_to_discovered(raw)
+        assert job.company_name == "BreachLock"
+        assert job.title == "Penetration Tester (AEV)"
+        assert job.application_url == raw["url"]
+        assert job.location == "Pune, Maharashtra, India (hybrid)"
+        assert job.published_date == "2026-11-20"
+        assert "<p>" not in job.description
+
+    def test_page_size_stays_within_the_api_limit(self):
+        from careerpilot.connectors.workable import WorkableConnector
+
+        assert WorkableConnector.PAGE_SIZE <= 20
