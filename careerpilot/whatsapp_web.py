@@ -338,13 +338,15 @@ def _short_link(url: str) -> str:
     return rebuilt
 
 
-def _apply_link(row: dict[str, Any], email: str | None) -> str | None:
+def _apply_link(row: dict[str, Any], email: str | None, name: str = "") -> str | None:
     """Prefer the published email, then the company posting, then the source link."""
     from urllib.parse import quote
 
     if email:
-        subject = quote(f"Application: {row.get('title') or 'Role'} - Ankit Patidar")
-        return f"mailto:{email}?subject={subject}"
+        subject = f"Application: {row.get('title') or 'Role'}"
+        if name:
+            subject += f" - {name}"
+        return f"mailto:{email}?subject={quote(subject)}"
     for key in ("official_url", "application_url", "source_url"):
         value = str(row.get(key) or "").strip()
         if value.startswith(("http://", "https://")):
@@ -411,6 +413,9 @@ def digest_text(db: Database, settings, *, today: date | None = None) -> str:
     rows.sort(key=lambda row: (0 if is_focus(row) else 1,
                                0 if is_entry_level(str(row.get("title") or "")) else 1,
                                -float(row.get("score") or 0)))
+    from .contact import load_contact
+
+    candidate_name = str((load_contact(settings, db) or {}).get("full_name") or "").strip()
     emails = {dict(r)["job_id"]: dict(r)["email"] for r in db.query(
         "SELECT job_id, email FROM recruiter_contact WHERE job_id IS NOT NULL "
         "AND source_type = 'job posting' AND verification = 'published in job posting' "
@@ -425,7 +430,7 @@ def digest_text(db: Database, settings, *, today: date | None = None) -> str:
     emailed, linked, bare = [], [], []
     for row in rows:
         app = applications.get(row["id"]) or {}
-        link = _apply_link(row, emails.get(row["id"]))
+        link = _apply_link(row, emails.get(row["id"]), candidate_name)
         entry = (row, link, app)
         if (app.get("applied_on") == day
                 or (str(app.get("updated_at") or "")[:10] == day

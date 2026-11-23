@@ -8,12 +8,12 @@ from careerpilot import whatsapp_web
 
 class TestNumberHandling:
     def test_digits_strips_formatting(self):
-        assert whatsapp_web.digits("+91 81035-48282") == "918103548282"
+        assert whatsapp_web.digits("+91 98765-43210") == "919876543210"
 
     def test_mask_hides_the_middle(self):
-        masked = whatsapp_web.mask("918103548282")
+        masked = whatsapp_web.mask("919876543210")
         assert masked.startswith("+91")
-        assert masked.endswith("8282")
+        assert masked.endswith("3210")
         assert "0354" not in masked
 
     def test_missing_number_is_reported(self, monkeypatch, tmp_path):
@@ -32,13 +32,13 @@ class TestSendGuards:
             whatsapp_web.send_text("hello")
 
     def test_send_requires_a_saved_session(self, monkeypatch, tmp_path):
-        monkeypatch.setenv(whatsapp_web.NUMBER_FLAG, "918103548282")
+        monkeypatch.setenv(whatsapp_web.NUMBER_FLAG, "919876543210")
         monkeypatch.setattr(whatsapp_web, "PROFILE_ROOT", tmp_path / "wa")
         with pytest.raises(whatsapp_web.WhatsAppWebError, match="login"):
             whatsapp_web.send_text("hello")
 
     def test_empty_text_is_refused(self, monkeypatch, tmp_path):
-        monkeypatch.setenv(whatsapp_web.NUMBER_FLAG, "918103548282")
+        monkeypatch.setenv(whatsapp_web.NUMBER_FLAG, "919876543210")
         monkeypatch.setattr(whatsapp_web, "PROFILE_ROOT", tmp_path / "wa")
         with pytest.raises(whatsapp_web.WhatsAppWebError, match="empty"):
             whatsapp_web.send_text("   ")
@@ -121,7 +121,7 @@ class TestSchedulerHook:
         from careerpilot.scheduler import _notify_whatsapp_web
 
         settings.settings.setdefault("notifications", {})["whatsapp_web"] = True
-        monkeypatch.setenv(whatsapp_web.NUMBER_FLAG, "918103548282")
+        monkeypatch.setenv(whatsapp_web.NUMBER_FLAG, "919876543210")
 
         def boom(text):
             raise whatsapp_web.WhatsAppWebError("session expired")

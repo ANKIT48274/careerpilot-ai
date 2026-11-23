@@ -164,6 +164,7 @@ job packets, drafts, reports, backups, logs, and the manual profile fallback.
 
 ## Documentation
 
+- [PROJECT_REPORT.md](docs/PROJECT_REPORT.md) — current status, pipeline, safety gates, verification
 - [INSTALLATION.md](docs/INSTALLATION.md)
 - [CONFIGURATION.md](docs/CONFIGURATION.md)
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md)
