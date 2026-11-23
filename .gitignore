@@ -9,3 +9,4 @@ careerpilot-data/
 *.db-shm
 dist/
 build/
+*.egg-info/
