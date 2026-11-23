@@ -93,3 +93,54 @@ class TestSchedulerHook:
         data = _notify_whatsapp_web(db, settings)
         assert data["status"] == "error"
         assert "session" in data["reason"]
+
+
+class TestApplyLinks:
+    def test_published_email_becomes_a_mailto_link(self):
+        link = whatsapp_web._apply_link({"title": "VAPT Intern"}, "hr@acme.test")
+        assert link.startswith("mailto:hr@acme.test?subject=")
+
+    def test_official_url_is_used_without_an_email(self):
+        link = whatsapp_web._apply_link(
+            {"official_url": "https://boards.greenhouse.io/acme/jobs/1"}, None)
+        assert link == "https://boards.greenhouse.io/acme/jobs/1"
+
+    def test_source_url_is_the_last_resort(self):
+        link = whatsapp_web._apply_link(
+            {"source_url": "https://www.linkedin.com/jobs/view/123"}, None)
+        assert link.endswith("/123")
+
+    def test_manual_sources_have_no_link(self):
+        assert whatsapp_web._apply_link({"source_url": "manual://linkedin/abc"}, None) is None
+
+
+class TestFullJobList:
+    def test_every_relevant_job_is_listed(self, db, settings, make_job):
+        from careerpilot.normalize import normalize_job
+        from careerpilot.store import store_job
+
+        for index in range(3):
+            store_job(db, normalize_job(make_job(
+                title="VAPT Intern", company_name=f"Acme {index}",
+                source_url=f"https://acme.test/jobs/{index}",
+                official_url=f"https://acme.test/jobs/{index}",
+                application_url=f"https://acme.test/jobs/{index}",
+            )))
+        text = whatsapp_web.digest_text(db, settings)
+        for index in range(3):
+            assert f"Acme {index}" in text
+            assert f"https://acme.test/jobs/{index}" in text
+
+    def test_unrelated_low_score_jobs_are_left_out(self, db, settings, make_job):
+        from careerpilot.normalize import normalize_job
+        from careerpilot.store import store_job
+
+        store_job(db, normalize_job(make_job(
+            title="Sales Executive", company_name="Shopmart",
+            description="Retail sales targets and customer billing.",
+            source_url="https://shopmart.test/jobs/1",
+            official_url="https://shopmart.test/jobs/1",
+            application_url="https://shopmart.test/jobs/1",
+        )))
+        text = whatsapp_web.digest_text(db, settings)
+        assert "Shopmart" not in text

@@ -14,9 +14,18 @@ in `docs/WHATSAPP_INTEGRATION.md`.
 ## What it does
 
 Sends one plain-text message a day to the number in
-`CAREERPILOT_WHATSAPP_WEB_NUMBER`: how many new jobs were found, the strongest
-matches with scores and locations, what was applied to that day, and the
-dashboard link. No attachments, no media, no replies, no other chats.
+`CAREERPILOT_WHATSAPP_WEB_NUMBER`. The message is a small job board:
+
+* how many new and active jobs there are, and how many were auto-applied today;
+* every auto-applied job with the recruiter email as a `mailto:` link;
+* every job that publishes an application email, as a `mailto:` link with the
+  subject already filled in;
+* every other cyber-relevant job with the company / LinkedIn / Naukri link so it
+  can be opened and applied to by hand;
+* jobs with no usable link, listed by company and title.
+
+No attachments, no media, no replies, no other chats. The message is plain text
+and can be long; the sender allows up to 60,000 characters.
 
 ## Setup (one time)
 
