@@ -217,3 +217,95 @@ companies:
     industry: "IT services"
     locations: ["Pune, Maharashtra, India", "Indore, Madhya Pradesh, India", "Hyderabad, Telangana, India"]
     target_roles: ["SOC Analyst L1", "Security Analyst", "IT Infrastructure Engineer"]
+
+  # --- Added 2026-11-23: public boards verified live (job counts in the commit note) ---
+  - name: "Wiz"
+    domain: "wiz.io"
+    website: "https://www.wiz.io"
+    careers_url: "https://www.wiz.io/careers"
+    ats_kind: "greenhouse"
+    ats_token: "wizinc"
+    industry: "Cloud security"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["Security Analyst", "Cloud Security Engineer", "Application Security Engineer"]
+  - name: "Chainguard"
+    domain: "chainguard.dev"
+    website: "https://www.chainguard.dev"
+    careers_url: "https://www.chainguard.dev/careers"
+    ats_kind: "greenhouse"
+    ats_token: "chainguard"
+    industry: "Software supply chain security"
+    locations: ["Remote", "Global"]
+    target_roles: ["Security Analyst", "Application Security Engineer", "AI Security Engineer"]
+  - name: "Rubrik"
+    domain: "rubrik.com"
+    website: "https://www.rubrik.com"
+    careers_url: "https://www.rubrik.com/company/careers"
+    ats_kind: "greenhouse"
+    ats_token: "rubrik"
+    industry: "Data security and cyber resilience"
+    locations: ["Bengaluru, Karnataka, India", "Remote", "Global"]
+    target_roles: ["Security Analyst", "SOC Analyst L1", "IT Infrastructure Engineer"]
+  - name: "Tenable"
+    domain: "tenable.com"
+    website: "https://www.tenable.com"
+    careers_url: "https://www.tenable.com/careers"
+    ats_kind: "greenhouse"
+    ats_token: "tenableinc"
+    industry: "Vulnerability management"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["VAPT Engineer", "Security Analyst", "Penetration Tester"]
+  - name: "Abnormal Security"
+    domain: "abnormalsecurity.com"
+    website: "https://abnormalsecurity.com"
+    careers_url: "https://careers.abnormalsecurity.com"
+    ats_kind: "greenhouse"
+    ats_token: "abnormalsecurity"
+    industry: "Email security"
+    locations: ["Remote", "Global"]
+    target_roles: ["Security Analyst", "SOC Analyst L1", "AI Security Engineer"]
+  - name: "BeyondTrust"
+    domain: "beyondtrust.com"
+    website: "https://www.beyondtrust.com"
+    careers_url: "https://www.beyondtrust.com/careers"
+    ats_kind: "greenhouse"
+    ats_token: "beyondtrust"
+    industry: "Identity and privileged access security"
+    locations: ["Remote", "India", "Global"]
+    target_roles: ["Security Analyst", "Network Security Engineer", "SOC Analyst L1"]
+  - name: "Bishop Fox"
+    domain: "bishopfox.com"
+    website: "https://bishopfox.com"
+    careers_url: "https://bishopfox.com/careers"
+    ats_kind: "greenhouse"
+    ats_token: "bishopfox"
+    industry: "Offensive security consulting"
+    locations: ["Remote", "Global"]
+    target_roles: ["Penetration Tester", "VAPT Engineer", "Application Security Engineer"]
+  - name: "Dragos"
+    domain: "dragos.com"
+    website: "https://www.dragos.com"
+    careers_url: "https://www.dragos.com/careers"
+    ats_kind: "greenhouse"
+    ats_token: "dragos"
+    industry: "Industrial cybersecurity"
+    locations: ["Remote", "Global"]
+    target_roles: ["Security Analyst", "SOC Analyst L1", "Network Security Engineer"]
+  - name: "Huntress"
+    domain: "huntress.com"
+    website: "https://www.huntress.com"
+    careers_url: "https://www.huntress.com/careers"
+    ats_kind: "greenhouse"
+    ats_token: "huntress"
+    industry: "Managed detection and response"
+    locations: ["Remote", "Global"]
+    target_roles: ["SOC Analyst L1", "Security Analyst", "Penetration Tester"]
+  - name: "Perplexity AI"
+    domain: "perplexity.ai"
+    website: "https://www.perplexity.ai"
+    careers_url: "https://www.perplexity.ai/hub/careers"
+    ats_kind: "ashby"
+    ats_token: "perplexity"
+    industry: "Artificial intelligence"
+    locations: ["Remote", "Global"]
+    target_roles: ["AI Security Engineer", "AI Red Team Engineer", "Application Security Engineer"]

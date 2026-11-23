@@ -82,6 +82,26 @@ class TestParsing:
         with pytest.raises(ValueError):
             parse_post("   ", settings=settings)
 
+    def test_company_name_stops_at_the_line_break(self, settings):
+        post = parse_post(
+            "We are hiring for VAPT Intern at InfoHash.\n\n"
+            "We’re hiring at InfoHash. Location: Remote.\n", settings=settings)
+        assert post.company == "InfoHash"
+        assert post.title == "VAPT Intern"
+
+    def test_title_does_not_swallow_the_company_clause(self, settings):
+        post = parse_post(
+            "We are hiring for Security Intern at PenHexx Security.\n"
+            "Send your resume: hr@penhexxsecurity.com\n", settings=settings)
+        assert post.title == "Security Intern"
+        assert post.company == "PenHexx Security"
+
+    def test_instruction_line_ending_in_colon_still_qualifies(self, settings):
+        post = parse_post(
+            "How to Apply\nSend your updated resume to:\n"
+            "Krishna@hackizen.com\n", settings=settings)
+        assert post.application_email == "krishna@hackizen.com"
+
     def test_search_terms_cover_the_spec(self):
         assert "Hiring VAPT Intern" in SEARCH_TERMS
         assert "Cybersecurity Internship" in SEARCH_TERMS

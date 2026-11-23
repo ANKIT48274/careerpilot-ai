@@ -114,18 +114,19 @@ def find_title(text: str, settings) -> str | None:
                 best = title
     if best:
         return best
-    match = re.search(r"\bhiring\s*(?:for|:)?\s*([A-Za-z0-9/&+.\- ]{4,60}?)(?:[.,\n|]|$)",
+    match = re.search(r"\bhiring\s*(?:for|:)?\s*([A-Za-z0-9/&+.\- ]{4,60}?)"
+                      r"(?:[.,\n|]|\s+at\s+|$)",
                       text or "", re.I)
     return _clean_phrase(match.group(1)) if match else None
 
 
 def find_company(text: str) -> str | None:
     patterns = (
-        re.compile(r"\b([A-Z][\w&.'\-]*(?:\s+[A-Z][\w&.'\-]*){0,3})\s+is\s+hiring\b", re.I),
-        re.compile(r"\bhiring\b\s*:?\s*(?:for\s+)?[^\n]{0,80}?\bat\s+"
-                   r"([A-Z][\w&.'\-]*(?:\s+[A-Z][\w&.'\-]*){0,3})", re.I),
+        re.compile(r"\b([A-Z][\w&.'\-]*(?:[ \t]+[A-Z][\w&.'\-]*){0,3})[ \t]+is[ \t]+hiring\b", re.I),
+        re.compile(r"\bhiring\b[ \t]*:?[ \t]*(?:for[ \t]+)?[^\n]{0,80}?\bat[ \t]+"
+                   r"([A-Z][\w&.'\-]*(?:[ \t]+[A-Z][\w&.'\-]*){0,3})", re.I),
         re.compile(r"\b(?:company|organisation|organization)\s*[:\-]\s*"
-                   r"([A-Z][\w&.'\-]*(?:\s+[\w&.'\-]+){0,3})", re.I),
+                   r"([A-Z][\w&.'\-]*(?:[ \t]+[\w&.'\-]+){0,3})", re.I),
     )
     for pattern in patterns:
         match = pattern.search(text or "")

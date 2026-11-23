@@ -71,10 +71,12 @@ Steps kept for a future re-connect:
    careerpilot gmail alerts --dry-run
    ```
 
-9. The send flag is already on. Sending still needs an approved draft and an
-   explicit provider selection (`careerpilot outreach send <draft> --provider gmail_api --confirm SEND`).
-   A live send test has **not** been performed; it needs a test address you
-   supply.
+9. The send flag is on. Sending still needs an approved draft and an explicit
+   provider selection (`careerpilot outreach send <draft> --provider gmail_api --confirm SEND`).
+   **Live send test: done on 2026-11-23.** One plain test message was delivered
+   through the same Gmail path to the test address the candidate supplied
+   (Gmail message id `1a2070b15a1c81b6`). No application was submitted and no
+   draft was consumed by the test.
 
 **Limitation to know:** while the consent screen is in *Testing*, Google expires
 refresh tokens after 7 days. Re-run `careerpilot gmail connect` when
@@ -181,6 +183,16 @@ careerpilot linkedin import-job --url "<job URL>" --title "<title>" \
 careerpilot email-routes show <job-id>
 ```
 
+**Hiring posts imported on 2026-11-23:** three fresher/intern posts that publish
+an application address were read in the browser and imported with
+`linkedin import-post` — InfoHash (VAPT Intern, remote), Hackizen Assessments
+(VAPT Intern, Delhi NCR only) and PenHexx Security (Security Intern). InfoHash
+publishes `support@`, which is deliberately classified as a non-application
+mailbox, so it never becomes an auto-apply route. Hackizen publishes a personal
+address on the employer domain and is recorded, but the posting restricts
+eligibility to Delhi NCR residents, so it is not a sensible auto-apply target
+from Indore.
+
 An address is only used when the post explicitly asks for applications at that
 address. CareerPilot never guesses one, never fetches LinkedIn, never posts,
 comments, messages or applies. Details: `docs/LINKEDIN_COMPOSIO.md`.
@@ -256,6 +268,8 @@ exists in this project. See `docs/WHATSAPP_INTEGRATION.md`.
 ## 6. Scheduler — enable when you are ready
 
 A real dry run already succeeded (23 scan targets, 0 failures, nothing stored).
+The systemd user unit and timer are installed but **not active**; activation
+still waits for the exact confirmation phrase.
 
 ```bash
 careerpilot scheduler status
@@ -265,6 +279,17 @@ careerpilot scheduler enable --confirm "ENABLE SCHEDULER"
 
 **Verify:** `careerpilot scheduler status` shows `enabled: True` and a next run
 at 08:30 Asia/Kolkata. To stop it: `careerpilot scheduler disable --confirm "DISABLE SCHEDULER"`.
+
+### Dashboard autostart — done (2026-11-23)
+
+`~/.config/systemd/user/careerpilot-dashboard.service` is enabled at login and
+keeps the dashboard on `http://127.0.0.1:8765` with `Restart=on-failure`, so it
+no longer has to be started by hand.
+
+```bash
+systemctl --user status careerpilot-dashboard.service
+systemctl --user restart careerpilot-dashboard.service
+```
 
 ---
 
@@ -297,12 +322,23 @@ careerpilot apply policy set --mode approval_required --disable
 
 ---
 
-## 8. Optional expansion
+## 8. Optional expansion — partly done (2026-11-23)
 
-- Add more company career pages / ATS boards in `config/companies.yaml` (public
-  tokens only).
-- Add RSS/Atom feeds: `careerpilot sources feed add --name "<name>" --url "<feed>"`.
-- Import a job by URL: `careerpilot jobs add --url "<url>"`.
+- Company registry: 33 boards, all re-verified live with `careerpilot sources test`
+  on 2026-11-23. New boards added: Wiz, Chainguard, Rubrik, Tenable, Abnormal
+  Security, BeyondTrust, Bishop Fox, Dragos, Huntress (Greenhouse) and Perplexity
+  AI (Ashby).
+- Alert feeds: three public feeds registered, reachable and scanned —
+  Remotive (cybersecurity), Jobicy (India) and We Work Remotely (DevOps/SysAdmin).
+  Manage them with `careerpilot sources feed list|test|scan`.
+- Full Naukri JDs: eight live postings imported on 2026-11-23 (Training Basket,
+  Spero Healthcare, ProArch, Riyom Technologies, Sveltetech, Precise Testing
+  Solution, SecureLayer7, Reward360) so matching and the `full_jd` gate see real
+  text. None of them publishes an application email.
+- Still optional: more company career pages / ATS boards in
+  `config/companies.yaml` (public tokens only), more feeds with
+  `careerpilot sources feed add --name "<name>" --url "<feed>"`, and
+  `careerpilot jobs add --url "<url>"`.
 
 ---
 
@@ -328,3 +364,5 @@ careerpilot apply policy set --mode approval_required --disable
 | Resume | `careerpilot resume generate <app>` | `Status: resume_ready` + PDF path |
 | WhatsApp | `careerpilot notify whatsapp status` | `configured: true` |
 | Scheduler | `careerpilot scheduler status` | `enabled: True`, next run 08:30 IST |
+| Dashboard | `systemctl --user is-active careerpilot-dashboard` | `active` |
+| Feeds | `careerpilot sources feed list` | three feeds `[on]`, health ok |

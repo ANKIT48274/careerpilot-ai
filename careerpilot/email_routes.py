@@ -92,8 +92,8 @@ def classify_email(email: str, context: str, *, prefix: str = "") -> str:
     # immediately before it says to send an application there. The wider context
     # window is deliberately not used, to avoid borrowing a cue from a nearby
     # careers@ address.
-    segment = re.split(r"[.\n;]", prefix)[-1:]
-    near = (segment[0] if segment else prefix)[-160:]
+    segments = [seg for seg in re.split(r"[.\n;]", prefix) if seg.strip()]
+    near = (segments[-1] if segments else prefix)[-160:]
     if _has_cue(near) and re.search(r"\b(?:resume|resumé|cv|application|profile)\b", near, re.I):
         return "application"
     return "unknown"

@@ -19,19 +19,35 @@ only, no credentials in the URL, standard ports only, private/link-local/
 loopback/metadata addresses rejected, DNS re-checked on resolution. Responses
 are size-capped and time-limited.
 
-## Verified boards (2026-11-17)
+## Verified boards (2026-11-17, extended 2026-11-23)
 
 These boards were reachable and returned listings during the build:
 
 - **Greenhouse:** Cloudflare, Datadog, Okta, Zscaler, CloudSEK, Druva,
   Netskope, SafeBreach, Elastic, GitLab, MongoDB, Databricks, Bitwarden,
-  Tailscale, Sumo Logic, Axonius.
+  Tailscale, Sumo Logic, Axonius, Wiz, Chainguard, Rubrik, Tenable, Abnormal
+  Security, BeyondTrust, Bishop Fox, Dragos, Huntress.
 - **Lever:** Gopuff, CRED, Meesho.
-- **Ashby:** OpenAI.
+- **Ashby:** OpenAI, Perplexity AI.
+- **Official careers pages:** TAC Security, Sequretek, Persistent Systems.
+
+Every board above was re-checked with `careerpilot sources test` on 2026-11-23
+and returned live listing counts.
 
 Broken careers pages were removed rather than left noisy: Quick Heal (HTTP 404),
 LTIMindtree (HTTP 406), Indusface (HTTP 406). Add them back only after verifying
 a working public endpoint.
+
+## Alert feeds (2026-11-23)
+
+Public RSS feeds registered and scanned:
+
+- Remotive — cybersecurity category.
+- Jobicy — India region.
+- We Work Remotely — DevOps/SysAdmin category.
+
+Feed entries still pass the normal title, experience and location filters before
+they are stored.
 
 ## Health checks
 
