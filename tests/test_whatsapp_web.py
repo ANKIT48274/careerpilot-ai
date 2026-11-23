@@ -237,3 +237,14 @@ class TestFocusSection:
                     description="Routing, switching, BGP and OSPF.",
                     source_url="https://acme.test/n")
         assert "Plain Net" not in whatsapp_web.digest_text(db, settings)
+
+
+class TestEmojiTolerance:
+    def test_emoji_is_ignored_like_whatsapp_renders_it(self):
+        assert whatsapp_web._signature("focus save ho gaya ✅ bhai") == \
+            whatsapp_web._signature("focus save ho gaya  bhai")
+
+    def test_head_with_emoji_matches_the_thread_without_it(self):
+        body = "CareerPilot: focus save ho gaya ✅\nJunior Penetration Tester + VAPT"
+        thread = "CareerPilot: focus save ho gaya \nJunior Penetration Tester + VAPT"
+        assert whatsapp_web._signature(body)[:80] in whatsapp_web._signature(thread)

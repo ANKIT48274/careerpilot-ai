@@ -151,6 +151,8 @@ def _norm(text: str) -> str:
 
 
 LIST_MARK = re.compile(r"(?m)^\s*(?:\d+[.)]|[-•*])\s+")
+# WhatsApp renders an emoji as an <img>, so it is absent from the text nodes.
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]")
 
 
 def _signature(text: str) -> str:
@@ -159,7 +161,8 @@ def _signature(text: str) -> str:
     WhatsApp renders a leading ``8.`` or ``-`` as a list marker and drops it from
     the text nodes, so the marker is removed on both sides before comparing.
     """
-    return _norm(LIST_MARK.sub("", text or ""))
+    cleaned = LIST_MARK.sub("", text or "")
+    return _norm(EMOJI.sub("", cleaned))
 
 
 def _chunks(text: str, limit: int = CHUNK_CHARS,
