@@ -51,6 +51,53 @@ def _release_lock(settings) -> None:
     _lock_path(settings).unlink(missing_ok=True)
 
 
+def _ingest_alerts(db: Database, settings) -> dict[str, Any]:
+    """Read portal alert mail (Naukri, LinkedIn, Indeed...) when Gmail is connected."""
+    from .gmail import auth as gmail_auth
+    from .gmail.alerts import sync_alerts
+
+    try:
+        state = gmail_auth.status(settings, db)
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "skipped", "reason": str(exc)[:200]}
+    if not state.get("connected"):
+        return {"status": "skipped", "reason": "Gmail is not connected"}
+    try:
+        result = sync_alerts(db, settings,
+                             limit=int(settings.get("gmail.alert_limit", 20)))
+    except Exception as exc:  # noqa: BLE001 - mail trouble must not kill the run
+        return {"status": "error", "reason": str(exc)[:300]}
+    return {
+        "status": "ok",
+        "messages": result.get("messages", 0),
+        "new_messages": result.get("new_messages", 0),
+        "imported": len(result.get("imported") or []),
+        "parsed_jobs": len(result.get("parsed_jobs") or []),
+    }
+
+
+def _scan_email_routes(db: Database) -> dict[str, Any]:
+    """Record published application addresses before the queue evaluates them."""
+    from .email_routes import scan_job
+
+    rows = db.query(
+        "SELECT j.id FROM job j WHERE j.ignored = 0 "
+        "AND j.description IS NOT NULL AND length(j.description) > 0 "
+        "AND NOT EXISTS (SELECT 1 FROM recruiter_contact rc WHERE rc.job_id = j.id)"
+    )
+    scanned = 0
+    routes = 0
+    for row in rows:
+        try:
+            outcome = scan_job(db, row["id"])
+        except Exception:  # noqa: BLE001 - one bad row must not stop the scan
+            continue
+        scanned += 1
+        routes += sum(1 for r in (outcome.get("routes") or [])
+                      if r.get("is_application_route"))
+    return {"status": "ok", "scanned": scanned, "routes": routes}
+
+
 def _run_auto_apply(db: Database, settings) -> dict[str, Any]:
     """Run the rule-based queue inside the daily job, never outside a policy.
 
@@ -101,8 +148,14 @@ def run_daily(db: Database, settings, *, dry_run: bool = False, scan_limit: int 
             result["status"] = "dry_run"
             return result
 
+        # Alert mail from the portals that have no candidate API.
+        result["alerts"] = _ingest_alerts(db, settings)
+
         analysis = analyze_jobs(db, settings, limit=200)
         result["analysis"] = analysis
+
+        # Published application addresses must be on record before the queue runs.
+        result["email_routes"] = _scan_email_routes(db)
 
         # Applications with a published employer email, only when the policy is
         # an enabled rule_based policy and every strict gate passes.

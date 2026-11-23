@@ -173,6 +173,9 @@ outreach:
   daily_limit: 5            # advisory cap for manual sending
   require_approval: true
 
+gmail:
+  alert_limit: 20           # alert emails read per daily run (newest first)
+
 scheduler:
   enabled: false            # never auto-enabled; requires explicit CLI approval
   time: "08:30"

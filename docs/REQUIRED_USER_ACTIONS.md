@@ -173,6 +173,26 @@ reactions, media metadata and Marketing API lookups. **What is not:** job
 search, job details, messaging and application submission. The LinkedIn toolkit
 has no such tools, so nothing is invented.
 
+### Daily LinkedIn coverage that is allowed (2026-11-23)
+
+LinkedIn is not scraped and never will be from this project. The supported daily
+path is LinkedIn's own job-alert email:
+
+- Three alerts were created in the signed-in session, all daily: `Cyber
+  Security` (India), `Penetration Tester` (India) and `VAPT` (India).
+- LinkedIn mails those alerts to the connected Gmail account, and the daily
+  scheduler run now ingests them automatically (`alerts` step), analyses the new
+  postings and feeds them to the email-route scan and the rule-based queue.
+
+Manage them here: https://www.linkedin.com/jobs/jam/
+
+**Why hiring posts are not auto-watched:** LinkedIn's User Agreement forbids
+automated reading of the feed and posts, and a logged-in bot that browses posts
+or applies on members' behalf gets accounts restricted. CareerPilot therefore
+imports a hiring post only when its text is supplied by the candidate
+(`careerpilot linkedin import-post --file post.txt --confirm IMPORT`). An agent
+can do that sweep in the browser on request, but it is not wired into the timer.
+
 Use LinkedIn for job discovery through alert email and links you supply:
 
 ```bash
@@ -242,6 +262,11 @@ and asks you which one it is. Answer inside the harness.
 **Why:** the dashboard and email reports already work. WhatsApp needs an
 official Meta business setup.
 
+**Prepared on 2026-11-23:** commented placeholders for every WhatsApp key are in
+`.env`, so only the values are missing. `careerpilot notify whatsapp status`
+still reports `disabled` because no Meta app exists yet — nothing can be
+invented or faked.
+
 1. Create a Meta app: https://developers.facebook.com/apps/
 2. Add the WhatsApp product, link a business account and a phone number.
 3. Create two approved templates (daily digest, single-job alert).
@@ -271,12 +296,16 @@ A real dry run already succeeded (23 scan targets, 0 failures, nothing stored).
 The systemd user unit and timer are installed but **not active**; activation
 still waits for the exact confirmation phrase.
 
-The daily run now also sends applications (`scheduler.auto_apply: true` in
-`config/settings.yaml`), but only when the apply policy is an enabled
-`rule_based` policy **and** every strict per-job gate passes: live posting, real
-JD, JD-derived score at or above the minimum, a published address on the employer
-domain, no prior application or recent contact, and a tailored resume PDF. Any
-failure stays in the manual queue. Turn it off with:
+The daily run now also:
+- reads portal alert mail (Naukri, LinkedIn, Indeed, Foundit, Hirist, TimesJobs,
+  Freshersworld) through the connected Gmail account;
+- records published application addresses for every posting that has none yet;
+- sends applications (`scheduler.auto_apply: true` in `config/settings.yaml`),
+  but only when the apply policy is an enabled `rule_based` policy **and** every
+  strict per-job gate passes: live posting, real JD, JD-derived score at or above
+  the minimum, a published address on the employer domain, no prior application
+  or recent contact, and a tailored resume PDF. Any failure stays in the manual
+  queue. Turn it off with:
 
 ```bash
 # edit config/settings.yaml

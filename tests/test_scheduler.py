@@ -95,3 +95,54 @@ class TestDailyAutoApply:
         data = _run_auto_apply(db, settings)
         assert data["status"] == "error"
         assert "gmail" in data["reason"]
+
+
+class TestDailyAlertIngestion:
+    def test_skipped_when_gmail_is_not_connected(self, db, settings):
+        from careerpilot.scheduler import _ingest_alerts
+
+        data = _ingest_alerts(db, settings)
+        assert data["status"] == "skipped"
+        assert "Gmail" in data["reason"]
+
+    def test_sync_failure_is_reported_not_raised(self, db, settings, monkeypatch):
+        from careerpilot.scheduler import _ingest_alerts
+
+        monkeypatch.setattr("careerpilot.gmail.auth.status",
+                            lambda *a, **k: {"connected": True})
+        monkeypatch.setattr("careerpilot.gmail.alerts.sync_alerts",
+                            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("quota")))
+        data = _ingest_alerts(db, settings)
+        assert data["status"] == "error"
+        assert "quota" in data["reason"]
+
+
+class TestDailyRouteScan:
+    def test_published_email_is_recorded_before_the_queue(self, db, make_job):
+        from careerpilot import email_routes
+        from careerpilot.normalize import normalize_job
+        from careerpilot.scheduler import _scan_email_routes
+        from careerpilot.store import store_job
+
+        outcome = store_job(db, normalize_job(make_job(
+            title="VAPT Intern",
+            description="Send your resume to careers@acmesecurity.test today.",
+            company_name="Acme Security",
+        )))
+        data = _scan_email_routes(db)
+        assert data["status"] == "ok"
+        assert data["routes"] >= 1
+        assert email_routes.verified_route(db, outcome["job_id"]) is not None
+
+    def test_job_without_an_address_records_no_route(self, db, make_job):
+        from careerpilot import email_routes
+        from careerpilot.normalize import normalize_job
+        from careerpilot.scheduler import _scan_email_routes
+        from careerpilot.store import store_job
+
+        outcome = store_job(db, normalize_job(make_job(
+            title="SOC Analyst", description="Apply on our careers portal.",
+            company_name="Acme Security",
+        )))
+        _scan_email_routes(db)
+        assert email_routes.verified_route(db, outcome["job_id"]) is None
