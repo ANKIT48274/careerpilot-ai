@@ -62,7 +62,7 @@ step "5/7  Show the automation policy and its gates" "careerpilot apply policy s
 pause
 
 step "6/7  Show the schedule (runs when the machine is available)" "careerpilot scheduler status"
-"$PY" scripts/careerpilot scheduler status
+"$PY" scripts/careerpilot scheduler status | grep -v "systemd_" || true
 pause
 
 step "7/7  Build today's digest from database facts" "careerpilot reports daily"

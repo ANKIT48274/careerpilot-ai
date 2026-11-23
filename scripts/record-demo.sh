@@ -16,12 +16,14 @@ command -v xvfb-run >/dev/null || { echo "xvfb-run is required" >&2; exit 1; }
 FONT="${DEMO_FONT:-DejaVu Sans Mono}"
 SIZE="${DEMO_SIZE:-13}"
 GEOMETRY="${DEMO_GEOMETRY:-120x34}"
+VIDEO="${DEMO_VIDEO:-1280x720}"
+FRAMERATE="${DEMO_FPS:-12}"
 
 inner="$(mktemp)"
 trap 'rm -f "$inner"' EXIT
 cat > "$inner" <<'INNER'
 set -euo pipefail
-root="$1"; out="$2"; font="$3"; size="$4"; geometry="$5"; display="$DISPLAY"
+root="$1"; out="$2"; font="$3"; size="$4"; geometry="$5"; video="$6"; fps="$7"; display="$DISPLAY"
 tmp="$(mktemp -d)"
 
 xterm -fa "$font" -fs "$size" -bg "#0d1117" -fg "#e6edf3" \
@@ -29,10 +31,11 @@ xterm -fa "$font" -fs "$size" -bg "#0d1117" -fg "#e6edf3" \
       -e bash "$root/scripts/demo.sh" &
 term=$!
 sleep 2
-command -v xdotool >/dev/null && xdotool mousemove 1270 710 2>/dev/null || true
+w="${video%x*}"; h="${video#*x}"
+command -v xdotool >/dev/null && xdotool mousemove $((w - 8)) $((h - 8)) 2>/dev/null || true
 
 ffmpeg -nostdin -loglevel error -y \
-  -f x11grab -video_size 1280x720 -framerate 12 -i "$display" \
+  -f x11grab -video_size "$video" -framerate "$fps" -i "$display" \
   -c:v libx264 -preset medium -crf 28 -pix_fmt yuv420p \
   -movflags +faststart "$tmp/raw.mp4" &
 rec=$!
@@ -50,4 +53,4 @@ ffmpeg -nostdin -loglevel error -y -i "$tmp/raw.mp4" -t "$keep" \
 echo "wrote $out (${keep}s)"
 INNER
 
-xvfb-run -n 99 -s "-screen 0 1280x720x24" bash "$inner" "$ROOT" "$OUT" "$FONT" "$SIZE" "$GEOMETRY"
+xvfb-run -n 99 -s "-screen 0 ${VIDEO}x24" bash "$inner" "$ROOT" "$OUT" "$FONT" "$SIZE" "$GEOMETRY" "$VIDEO" "$FRAMERATE"

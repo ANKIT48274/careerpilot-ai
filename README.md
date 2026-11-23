@@ -79,7 +79,9 @@ sample import, job list, policy gates, schedule, daily digest. No account, no
 network, no real data.
 
 - [MP4 version](https://github.com/ANKIT48274/careerpilot-ai/releases/download/demo-2026-11-23/careerpilot-demo.mp4) (1 MB, plays in the browser)
-- Regenerate it with `./scripts/record-demo.sh` (Xvfb + xterm + ffmpeg)
+- [1080p version for social posts](docs/demo/linkedin-demo.mp4) (31s, 1.4 MB)
+- Regenerate them with `./scripts/record-demo.sh`; a posting kit with honest
+  claims and caption drafts is in [docs/demo/linkedin-post.md](docs/demo/linkedin-post.md).
 
 ## Requirements
 
