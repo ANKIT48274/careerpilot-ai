@@ -267,6 +267,11 @@ apply:
 
 scheduler:
   enabled: false            # never auto-enabled; requires explicit CLI approval
+  # when_available: the timer ticks hourly and the run starts whenever the
+  # machine is on and min_interval_hours have passed since the last success.
+  # daily: one fixed time (scheduler.time).
+  mode: "when_available"
+  min_interval_hours: 24
   time: "08:30"
   timezone: "Asia/Kolkata"
   retry_attempts: 2

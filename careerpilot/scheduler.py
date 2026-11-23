@@ -189,10 +189,51 @@ def _notify_whatsapp_web(db: Database, settings) -> dict[str, Any]:
             "parts": outcome.get("parts", 1)}
 
 
-def run_daily(db: Database, settings, *, dry_run: bool = False, scan_limit: int | None = None) -> dict[str, Any]:
+def _interval_hours(settings) -> float:
+    """How long one successful run satisfies the schedule."""
+    try:
+        return max(0.0, float(settings.get("scheduler.min_interval_hours", 0) or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _last_success(db: Database) -> str | None:
+    row = db.one("SELECT last_success_at FROM scheduler_state WHERE id = 1")
+    return (dict(row) or {}).get("last_success_at") if row else None
+
+
+def due_at(db: Database, settings) -> str | None:
+    """When the next full run becomes due: last success + the interval."""
+    hours = _interval_hours(settings)
+    last = _last_success(db)
+    if not last:
+        return None
+    try:
+        return (datetime.fromisoformat(last) + timedelta(hours=hours)).isoformat(timespec="seconds")
+    except ValueError:
+        return None
+
+
+def interval_block(db: Database, settings) -> str | None:
+    """Why an hourly tick should do nothing right now, or ``None`` when due."""
+    hours = _interval_hours(settings)
+    if hours <= 0:
+        return None
+    due = due_at(db, settings)
+    if due and datetime.fromisoformat(due) > datetime.now(TZ):
+        return (f"last successful run is still within {hours:g}h; next due {due}")
+    return None
+
+
+def run_daily(db: Database, settings, *, dry_run: bool = False, scan_limit: int | None = None,
+              respect_interval: bool = False) -> dict[str, Any]:
     started = now_iso()
     tz_now = datetime.now(TZ)
     max_minutes = int(settings.get("scheduler.max_run_minutes", 30))
+    if respect_interval and not dry_run:
+        blocked = interval_block(db, settings)
+        if blocked:
+            return {"status": "skipped", "started_at": started, "reason": blocked}
     if not dry_run:
         acquired, message = _acquire_lock(settings, max_minutes)
         if not acquired:
@@ -274,13 +315,33 @@ def run_daily(db: Database, settings, *, dry_run: bool = False, scan_limit: int 
             _release_lock(settings)
 
 
-def next_run(settings) -> str:
+def schedule_mode(settings) -> str:
+    """``when_available`` checks hourly and runs once a day has passed."""
+    mode = str(settings.get("scheduler.mode", "when_available") or "").strip().lower()
+    return mode if mode in {"when_available", "daily"} else "when_available"
+
+
+def _next_hour(now: datetime) -> datetime:
+    return (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+
+
+def next_run(settings, db: Database | None = None) -> str:
+    now = datetime.now(TZ)
+    if schedule_mode(settings) == "when_available":
+        # The timer ticks hourly; the run itself starts when the interval is up.
+        due = due_at(db, settings) if db is not None else None
+        try:
+            due_dt = datetime.fromisoformat(due) if due else None
+        except ValueError:
+            due_dt = None
+        target = due_dt if due_dt and due_dt > now else _next_hour(now)
+        return target.isoformat(timespec="minutes")
+
     time_text = str(settings.get("scheduler.time", "08:30"))
     try:
         hour, minute = (int(x) for x in time_text.split(":", 1))
     except ValueError:
         hour, minute = 8, 30
-    now = datetime.now(TZ)
     target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if target <= now:
         target += timedelta(days=1)
@@ -309,9 +370,12 @@ def status(db: Database, settings) -> dict[str, Any]:
             timer_active = False
     return {
         "enabled": bool(state.get("enabled")),
+        "mode": schedule_mode(settings),
         "configured_time": settings.get("scheduler.time", "08:30"),
+        "min_interval_hours": _interval_hours(settings),
         "timezone": settings.get("scheduler.timezone", "Asia/Kolkata"),
-        "next_run": next_run(settings),
+        "next_run": next_run(settings, db),
+        "due_at": due_at(db, settings),
         "last_run_at": state.get("last_run_at"),
         "last_success_at": last_success,
         "last_error": state.get("last_error"),
@@ -331,23 +395,32 @@ def render_units(project_root: Path, settings) -> dict[str, str]:
     python = shutil.which("python3") or "/usr/bin/python3"
     time_text = str(settings.get("scheduler.time", "08:30"))
     hour, minute = time_text.split(":") if ":" in time_text else ("8", "30")
+    when_available = schedule_mode(settings) == "when_available"
+    interval = _interval_hours(settings)
+    guard = " --respect-interval" if when_available else ""
+    description = (f"Run CareerPilot AI every hour, work once {interval:g}h have passed"
+                   if when_available else f"Run CareerPilot AI daily at {time_text} Asia/Kolkata")
+    on_calendar = ("hourly" if when_available
+                   else f"*-*-* {int(hour):02d}:{int(minute):02d}:00")
     service = f"""[Unit]
-Description=CareerPilot AI daily job discovery
+Description=CareerPilot AI job discovery
 After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=oneshot
 WorkingDirectory={project_root}
-ExecStart={python} {project_root / 'scripts' / 'careerpilot'} scheduler run
+ExecStart={python} {project_root / 'scripts' / 'careerpilot'} scheduler run{guard}
 Environment=CAREERPILOT_DATA_DIR={settings.data_dir}
 TimeoutStartSec={int(settings.get('scheduler.max_run_minutes', 30)) * 60}
 """
     timer = f"""[Unit]
-Description=Run CareerPilot AI daily at {time_text} Asia/Kolkata
+Description={description}
 
 [Timer]
-OnCalendar=*-*-* {int(hour):02d}:{int(minute):02d}:00
+OnCalendar={on_calendar}
 Persistent=true
+AccuracySec=1min
 Unit=careerpilot-daily.service
 
 [Install]

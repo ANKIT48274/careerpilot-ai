@@ -1799,7 +1799,8 @@ def cmd_scheduler(args) -> int:
         emit(data, args.json, human="\n".join(f"{k}: {v}" for k, v in data.items()))
         return EXIT_OK
     if args.action == "run":
-        result = run_daily(db, settings, dry_run=args.dry_run, scan_limit=args.limit)
+        result = run_daily(db, settings, dry_run=args.dry_run, scan_limit=args.limit,
+                           respect_interval=getattr(args, "respect_interval", False))
         emit(result, args.json, human=json.dumps(result, indent=2, default=str)[:4000])
         return EXIT_OK if result.get("status") in {"ok", "dry_run", "skipped"} else EXIT_ERROR
     if args.action == "enable":
@@ -2271,7 +2272,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("scheduler", help="Daily automation")
     sp = p.add_subparsers(dest="action", required=True)
     q = sp.add_parser("status"); q.set_defaults(fn=cmd_scheduler)
-    q = sp.add_parser("run"); q.add_argument("--dry-run", action="store_true"); q.add_argument("--limit", type=int); q.set_defaults(fn=cmd_scheduler)
+    q = sp.add_parser("run"); q.add_argument("--dry-run", action="store_true"); q.add_argument("--limit", type=int)
+    q.add_argument("--respect-interval", action="store_true",
+                   help="Skip when the last successful run is still within scheduler.min_interval_hours")
+    q.set_defaults(fn=cmd_scheduler)
     q = sp.add_parser("install"); q.set_defaults(fn=cmd_scheduler)
     q = sp.add_parser("enable"); q.add_argument("--confirm", required=True); q.set_defaults(fn=cmd_scheduler)
     q = sp.add_parser("disable"); q.add_argument("--confirm", required=True); q.set_defaults(fn=cmd_scheduler)

@@ -339,8 +339,11 @@ careerpilot scheduler install
 careerpilot scheduler enable --confirm "ENABLE SCHEDULER"
 ```
 
-**Verify:** `careerpilot scheduler status` shows `enabled: True` and a next run
-at 08:30 Asia/Kolkata. To stop it: `careerpilot scheduler disable --confirm "DISABLE SCHEDULER"`.
+**Verify:** `careerpilot scheduler status` shows `enabled: True`, `mode:
+when_available` and a `due_at` about 24 hours after the last success. The timer
+ticks hourly and runs on the first tick at or after that time, so a laptop that
+was off still catches up when it starts. To stop it:
+`careerpilot scheduler disable --confirm "DISABLE SCHEDULER"`.
 
 ### Dashboard autostart — done (2026-11-23)
 
@@ -426,6 +429,6 @@ careerpilot apply policy set --mode approval_required --disable
 | Harness | `careerpilot resume status` | available, person resolved |
 | Resume | `careerpilot resume generate <app>` | `Status: resume_ready` + PDF path |
 | WhatsApp | `careerpilot notify whatsapp status` | `configured: true` |
-| Scheduler | `careerpilot scheduler status` | `enabled: True`, next run 08:30 IST |
+| Scheduler | `careerpilot scheduler status` | `enabled: True`, `mode: when_available`, `due_at` set |
 | Dashboard | `systemctl --user is-active careerpilot-dashboard` | `active` |
 | Feeds | `careerpilot sources feed list` | three feeds `[on]`, health ok |

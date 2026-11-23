@@ -97,7 +97,12 @@ python3 scripts/careerpilot scheduler install
 python3 scripts/careerpilot scheduler enable --confirm "ENABLE SCHEDULER"
 ```
 
-This installs a systemd user timer for 08:30 Asia/Kolkata. Disable it with:
+This installs a systemd user timer that ticks every hour. In the default
+`when_available` mode the run starts whenever the machine is on and 24 hours
+have passed since the last successful run, so a laptop that is off at a fixed
+time still gets its daily run on the next boot. A manual
+`careerpilot scheduler run` always runs immediately; the timer passes
+`--respect-interval` so hourly ticks stay quiet. Disable it with:
 
 ```bash
 python3 scripts/careerpilot scheduler disable --confirm "DISABLE SCHEDULER"

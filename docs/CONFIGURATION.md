@@ -110,7 +110,9 @@ never part of this YAML file, never printed and never committed.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `false` | Never auto-enabled |
-| `time` | `08:30` | Daily run time |
+| `mode` | `when_available` | `when_available` ticks hourly and runs once `min_interval_hours` have passed; `daily` runs once at `time` |
+| `min_interval_hours` | `24` | How long one successful run satisfies the schedule |
+| `time` | `08:30` | Fixed run time, only used by `mode: daily` |
 | `timezone` | `Asia/Kolkata` | Timer timezone |
 | `retry_attempts` | `2` | Connector retries |
 | `retry_backoff_seconds` | `20` | Retry backoff |

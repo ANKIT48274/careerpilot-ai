@@ -18,11 +18,23 @@ class TestStatus:
         assert "next_run" in data
 
     def test_next_run_is_timezone_aware_and_future(self, db, settings):
-        value = next_run(settings)
+        value = next_run(settings, db)
         parsed = datetime.fromisoformat(value)
         assert parsed.tzinfo is not None
-        assert parsed.strftime("%H:%M") == "08:30"
         assert parsed.utcoffset().total_seconds() == 5.5 * 3600
+        assert parsed > datetime.now(parsed.tzinfo)
+
+    def test_daily_mode_still_obeys_the_configured_time(self, db, settings):
+        settings.settings.setdefault("scheduler", {})["mode"] = "daily"
+        settings.settings["scheduler"]["time"] = "08:30"
+        parsed = datetime.fromisoformat(next_run(settings, db))
+        assert parsed.strftime("%H:%M") == "08:30"
+
+    def test_when_available_mode_checks_hourly(self, db, settings):
+        data = status(db, settings)
+        assert data["mode"] == "when_available"
+        assert data["min_interval_hours"] == 24.0
+        parsed = datetime.fromisoformat(data["next_run"])
         assert parsed > datetime.now(parsed.tzinfo)
 
 
@@ -95,6 +107,66 @@ class TestDailyAutoApply:
         data = _run_auto_apply(db, settings)
         assert data["status"] == "error"
         assert "gmail" in data["reason"]
+
+
+class TestWhenAvailableSchedule:
+    """The timer ticks hourly; a full run starts only when the day is up."""
+
+    def _set_last_success(self, db, value: str) -> None:
+        db.execute("UPDATE scheduler_state SET last_success_at = ? WHERE id = 1", (value,))
+
+    def test_recent_success_blocks_the_hourly_tick(self, db, settings, monkeypatch):
+        from careerpilot.db import now_iso
+        from careerpilot.scheduler import interval_block, run_daily
+
+        self._set_last_success(db, now_iso())
+        assert "still within 24h" in interval_block(db, settings)
+        monkeypatch.setattr("careerpilot.scheduler.scan_jobs",
+                            lambda *a, **k: pytest.fail("scan must not run"))
+        data = run_daily(db, settings, respect_interval=True)
+        assert data["status"] == "skipped"
+        assert "still within 24h" in data["reason"]
+
+    def test_expired_interval_is_allowed(self, db, settings):
+        from datetime import timedelta
+
+        from careerpilot.scheduler import TZ, due_at, interval_block
+
+        old = (datetime.now(TZ) - timedelta(hours=25)).isoformat(timespec="seconds")
+        self._set_last_success(db, old)
+        assert interval_block(db, settings) is None
+        assert datetime.fromisoformat(due_at(db, settings)) < datetime.now(TZ)
+
+    def test_a_hand_run_ignores_the_interval(self, db, settings, monkeypatch):
+        from careerpilot.db import now_iso
+        from careerpilot.scheduler import run_daily
+
+        self._set_last_success(db, now_iso())
+
+        def boom(*a, **k):
+            raise RuntimeError("scan reached")
+
+        monkeypatch.setattr("careerpilot.scheduler.scan_jobs", boom)
+        data = run_daily(db, settings)
+        assert data["status"] == "error"
+        assert "scan reached" in data["error"]
+
+    def test_units_tick_hourly_with_the_guard(self, settings, tmp_path):
+        from careerpilot.scheduler import render_units
+
+        units = render_units(tmp_path, settings)
+        assert "OnCalendar=hourly" in units["timer"]
+        assert "Persistent=true" in units["timer"]
+        assert "scheduler run --respect-interval" in units["service"]
+
+    def test_daily_mode_renders_one_fixed_time(self, settings, tmp_path):
+        from careerpilot.scheduler import render_units
+
+        settings.settings.setdefault("scheduler", {})["mode"] = "daily"
+        settings.settings["scheduler"]["time"] = "08:30"
+        units = render_units(tmp_path, settings)
+        assert "OnCalendar=*-*-* 08:30:00" in units["timer"]
+        assert "--respect-interval" not in units["service"]
 
 
 class TestDailyAtsApply:
