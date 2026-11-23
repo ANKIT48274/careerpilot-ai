@@ -276,6 +276,23 @@ class TestQueue:
         with pytest.raises(ValueError, match="rule_based"):
             workflow.queue(db, settings, confirm="SEND")
 
+    def test_queue_reads_the_newest_match_not_a_stale_revision(self, db, settings, job):
+        workflow.set_policy(db, {"mode": "rule_based", "enabled": True,
+                                 "allowed_families": ["offsec"],
+                                 "signature_name": "Test Candidate"},
+                            confirm=workflow.AUTO_ENABLE_PHRASE)
+        db.execute("DELETE FROM job_match WHERE job_id = ?", (job,))
+        db.execute(
+            "INSERT INTO job_match(job_id, profile_revision, score, verdict, created_at) "
+            "VALUES (?,?,?,?,?)", (job, "old-revision", 88.0, "strong", "2026-11-01T09:00:00+05:30"))
+        db.execute(
+            "INSERT INTO job_match(job_id, profile_revision, score, verdict, created_at) "
+            "VALUES (?,?,?,?,?)", (job, "current-revision", 34.0, "poor", "2026-11-23T09:00:00+05:30"))
+        result = workflow.queue(db, settings, dry_run=True)
+        # The stale 88.0 must not select the job; the current 34.0 is below the
+        # queue minimum, so nothing is queued at all.
+        assert result["jobs"] == []
+
     def test_queue_requires_confirmation(self, db, settings, job):
         workflow.set_policy(db, {"mode": "rule_based", "enabled": True,
                                  "allowed_families": ["offsec"],

@@ -532,9 +532,14 @@ def queue(db: Database, settings, *, confirm: str | None = None,
         raise ValueError("Queue mode requires rule_based policy.")
     if not policy.get("enabled"):
         raise ValueError("Rule-based mode is not enabled.")
+    # Only the newest match row per job. Joining every revision let a stale,
+    # higher score from an older profile revision select a job for the queue
+    # while the gate (stored_match) read the current, lower score.
     rows = db.query(
-        "SELECT DISTINCT j.id, j.company_name, j.title, m.score FROM job j "
-        "LEFT JOIN job_match m ON m.job_id = j.id "
+        "SELECT j.id, j.company_name, j.title, m.score FROM job j "
+        "LEFT JOIN job_match m ON m.id = ("
+        "  SELECT m2.id FROM job_match m2 WHERE m2.job_id = j.id "
+        "  ORDER BY m2.created_at DESC, m2.id DESC LIMIT 1) "
         "WHERE j.ignored = 0 AND (j.saved = 1 OR j.status = 'shortlisted' OR m.score >= ?) "
         "ORDER BY COALESCE(m.score, 0) DESC LIMIT 50",
         (float(policy["min_match_score"]),),
