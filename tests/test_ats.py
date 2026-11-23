@@ -312,6 +312,11 @@ class TestAddressAnswers:
         assert answer_for("What is your Current CTC (LPA)?", {}, answers) == "1.5 lakh"
         assert answer_for("Please mention your current notice period.", {}, {}) is None
 
+    def test_poc_ownership_question_maps_to_the_saved_answer(self):
+        label = "Have you independently managed cybersecurity POCs end-to-end?*"
+        assert answer_for(label, {}, {"managed_pocs": "Yes"}) == "Yes"
+        assert answer_for(label, {}, {}) is None
+
     def test_country_is_never_guessed(self):
         assert answer_for("Country", {}, {}) is None
 

@@ -194,6 +194,8 @@ QUESTIONS = (
                       r"salary expectation", r"ctc expectation")),
     ("notice_period", (r"notice period", r"earliest availability",
                        r"availability to join", r"when can you (?:join|start)")),
+    ("managed_pocs", (r"pocs?\b.{0,40}end[- ]to[- ]end", r"end[- ]to[- ]end.{0,40}\bpocs?\b",
+                      r"managed.{0,20}\bpocs?\b")),
     ("years_experience", (r"years of experience", r"year of experience",
                           r"total experience", r"experience in years",
                           r"how many years")),

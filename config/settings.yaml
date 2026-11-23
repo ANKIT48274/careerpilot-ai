@@ -234,11 +234,11 @@ apply:
     current_ctc: "1.5 lakh"
     expected_ctc: "1.5 lakh"
     years_experience: "0.6"
+    notice_period: "0"
+    managed_pocs: "Yes"
     # The candidate's own reviewed summary, copied verbatim from the general
     # resume; boards like Workable ask for it as a required profile field.
     summary: "Cyber security analyst with hands-on experience in penetration testing, vulnerability assessment and AI security. Tests web, API and network targets, automates security work in Python and has published an OSCP-level VulnHub machine. HTB Certified Offensive AI Expert (COAE, Nov 2026) and HTB Certified Penetration Testing Specialist (CPTS, Dec 2026)."
-    # notice_period is deliberately absent: the candidate has not stated one,
-    # so a form that asks for it stays blocked instead of guessing.
   # Public ATS forms can be filled and submitted without an account. `submit:
   # true` lets the daily run click submit; it still needs the enabled rule_based
   # policy and the one-run SEND authorisation. Providers not listed here are
