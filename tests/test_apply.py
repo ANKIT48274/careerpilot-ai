@@ -11,7 +11,7 @@ from careerpilot.models import CandidateEvidence
 from careerpilot.normalize import normalize_job
 from careerpilot.outreach import approve_draft, get_draft
 from careerpilot.store import store_job
-from careerpilot.tracker import get_application
+from careerpilot.tracker import create_application, get_application
 
 POSTING = """\
 VAPT Intern - Acme Security, Pune (Hybrid).
@@ -300,3 +300,102 @@ class TestQueue:
                             confirm=workflow.AUTO_ENABLE_PHRASE)
         with pytest.raises(ValueError, match="confirm='SEND'"):
             workflow.queue(db, settings, confirm="go")
+
+
+class TestResumeLibrary:
+    def _pdf(self, tmp_path):
+        path = tmp_path / "resume.pdf"
+        path.write_bytes(b"%PDF-1.4\n% careerpilot test\n")
+        return path
+
+    def test_family_resume_is_selected_from_the_library(self, settings, tmp_path):
+        pdf = self._pdf(tmp_path)
+        settings.settings["apply"] = {"resume_library": {"offsec": str(pdf)}}
+        assert workflow.library_resume(settings, "offsec") == pdf
+        assert workflow.library_resume(settings, "soc") is None
+
+    def test_fallback_is_used_when_the_family_is_unknown(self, settings, tmp_path):
+        pdf = self._pdf(tmp_path)
+        settings.settings["apply"] = {"resume_fallback": str(pdf)}
+        assert workflow.library_resume(settings, "unknown_family") == pdf
+
+    def test_attach_fills_an_empty_resume_reference(self, db, settings, make_job, tmp_path):
+        pdf = self._pdf(tmp_path)
+        settings.settings["apply"] = {"resume_library": {"offsec": str(pdf)}}
+        outcome = store_job(db, normalize_job(make_job(title="VAPT Intern")))
+        app = dict(create_application(db, outcome["job_id"])["application"])
+        path, reason = workflow.attach_library_resume(db, settings, app, "offsec")
+        assert path == pdf
+        assert "PDF header ok" in reason
+        row = dict(db.one("SELECT resume_ref FROM application WHERE id = ?", (app["id"],)))
+        assert row["resume_ref"] == str(pdf)
+
+    def test_missing_library_leaves_the_reference_empty(self, db, settings, make_job):
+        settings.settings["apply"] = {}
+        outcome = store_job(db, normalize_job(make_job(title="VAPT Intern")))
+        app = dict(create_application(db, outcome["job_id"])["application"])
+        path, reason = workflow.attach_library_resume(db, settings, app, "offsec")
+        assert path is None
+        assert "resume_ref is empty" in reason
+
+
+class TestSignature:
+    def test_subject_placeholder_is_filled(self):
+        subject, body, signed = workflow._apply_signature(
+            {"signature_name": "Ankit Patidar"},
+            "Application: VAPT — {{NAME}}",
+            "Hello,\n\n{{NAME}}\n{{CONTACT}}",
+        )
+        assert signed is True
+        assert subject == "Application: VAPT — Ankit Patidar"
+        assert "Ankit Patidar" in body
+        assert "{{" not in subject
+
+
+class TestQueueSends:
+    def test_queue_approves_the_draft_and_sends(self, db, settings, make_job, tmp_path,
+                                                monkeypatch):
+        """Regression: the rule-based queue never approved the draft, so it could
+        not send even when every gate passed."""
+        from careerpilot import email_routes
+        from careerpilot.gmail import send as gmail_send
+
+        description = POSTING + ("\n" + "Requirements: Python, Linux, Burp Suite, Nmap "
+                                 "and web application penetration testing. " * 6)
+        outcome = store_job(db, normalize_job(make_job(
+            title="VAPT Intern",
+            description=description,
+            source_platform="hiring_post",
+            source_url="manual://linkedin/queue-test",
+            official_url="manual://linkedin/queue-test",
+            application_url="manual://linkedin/queue-test",
+        )))
+        job_id = outcome["job_id"]
+        email_routes.scan_job(db, job_id)
+        analyze_job(db, job_id, evidence())
+
+        pdf = tmp_path / "resume.pdf"
+        pdf.write_bytes(b"%PDF-1.4\n% queue test\n")
+        settings.settings["apply"] = {"resume_library": {"offsec": str(pdf)}}
+        workflow.set_policy(db, {"mode": "rule_based", "enabled": True,
+                                 "allowed_families": ["offsec"],
+                                 "signature_name": "Test Candidate"},
+                            confirm=workflow.AUTO_ENABLE_PHRASE)
+
+        def fake_send(database, _settings, draft_id, *, confirm, client=None,
+                      attachment_path=None):
+            database.execute("UPDATE outreach_draft SET status = 'sent' WHERE id = ?",
+                             (draft_id,))
+            return {"message_id": "msg-queue-1",
+                    "attachment": attachment_path.name if attachment_path else None}
+
+        monkeypatch.setattr(gmail_send, "send_draft", fake_send)
+        result = workflow.queue(db, settings, confirm="SEND")
+
+        assert len(result["sent"]) == 1
+        application = get_application(db, result["sent"][0]["application_id"])
+        assert application["status"] == "APPLIED"
+        assert application["resume_ref"] == str(pdf)
+        draft = db.one("SELECT status FROM outreach_draft WHERE application_id = ?",
+                       (application["id"],))
+        assert draft["status"] == "sent"

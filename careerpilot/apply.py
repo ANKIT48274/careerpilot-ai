@@ -172,6 +172,14 @@ def _jd_completeness(db: Database, job: dict[str, Any]) -> tuple[bool, str]:
         part for part in (job.get("description"), job.get("responsibilities")) if part
     ).strip()
     low = text.lower()
+    source_url = str(job.get("source_url") or "")
+    if (source_url.startswith("manual://")
+            or str(job.get("source_platform") or "") == "hiring_post"):
+        # A hiring post reaches the store only when the candidate pasted it and
+        # confirmed the import, so there is no alert excerpt to guard against.
+        if len(text) < 120:
+            return False, f"pasted post is only {len(text)} chars"
+        return True, f"candidate-supplied hiring post ({len(text)} chars)"
     for marker in JD_PARTIAL_MARKERS:
         if marker in low:
             return False, (
@@ -218,6 +226,50 @@ def resume_attachment(application: dict[str, Any]) -> tuple[Path | None, str]:
     if head != b"%PDF-":
         return None, f"resume file is not a valid PDF (bad header): {ref}"
     return path, f"{path.name} ({size} bytes, PDF header ok)"
+
+
+def _resume_library(settings) -> dict[str, str]:
+    raw = settings.get("apply.resume_library") or {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): str(value) for key, value in raw.items() if value}
+
+
+def library_resume(settings, family: str | None) -> Path | None:
+    """Return the saved role-family resume, else the configured fallback.
+
+    The library holds resumes the candidate already built and reviewed through
+    the resume harness. Nothing is generated or invented here.
+    """
+    refs: list[str] = []
+    if family:
+        ref = _resume_library(settings).get(family)
+        if ref:
+            refs.append(ref)
+    fallback = settings.get("apply.resume_fallback")
+    if fallback:
+        refs.append(str(fallback))
+    for ref in refs:
+        path = Path(ref).expanduser()
+        if path.is_absolute() and path.is_file() and path.suffix.lower() in RESUME_SUFFIXES:
+            return path
+    return None
+
+
+def attach_library_resume(db: Database, settings, application: dict[str, Any],
+                          family: str | None) -> tuple[Path | None, str]:
+    """Attachment for an application, falling back to the role-family library."""
+    path, reason = resume_attachment(application)
+    if path is not None:
+        return path, reason
+    fallback = library_resume(settings, family)
+    if fallback is None:
+        return None, reason
+    db.execute(
+        "UPDATE application SET resume_ref = ?, updated_at = ? WHERE id = ?",
+        (str(fallback), now_iso(), application["id"]))
+    updated = dict(db.one("SELECT * FROM application WHERE id = ?", (application["id"],)))
+    return resume_attachment(updated)
 
 
 def evaluate(db: Database, settings, job_id: str, *, strict: bool = False) -> dict[str, Any]:
@@ -442,10 +494,13 @@ def send(db: Database, settings, application_id: str, *, confirm: str,
     attachment = attachment_path
     if policy["mode"] == "rule_based":
         # No human reviews this email, so the resume must be real and on disk.
-        path, reason = resume_attachment(app)
-        if path is None:
-            raise ValueError(f"Automatic send blocked: {reason}.")
-        attachment = path
+        if attachment is None:
+            job_row = db.one("SELECT title FROM job WHERE id = ?", (app["job_id"],))
+            title = (dict(job_row) or {}).get("title") if job_row else ""
+            family = role_taxonomy.classify_title(str(title or ""), settings)
+            attachment, reason = attach_library_resume(db, settings, app, family)
+            if attachment is None:
+                raise ValueError(f"Automatic send blocked: {reason}.")
 
     email = (app.get("application_email") or "").strip()
     if not email:
@@ -570,11 +625,16 @@ def queue(db: Database, settings, *, confirm: str | None = None,
             blocked.append({"job_id": row["id"], "reasons": [prepared.get("reason")]})
             continue
         app_id = prepared["application"]["id"]
-        attachment, reason = resume_attachment(prepared["application"])
+        attachment, reason = attach_library_resume(
+            db, settings, prepared["application"], decision.get("family"))
         if attachment is None:
             blocked.append({"job_id": row["id"], "reasons": [f"resume: {reason}"]})
             continue
         try:
+            # The rule-based policy is the approval for this bounded batch, so the
+            # prepared draft is approved here; send() refuses an unapproved draft.
+            approve_draft(db, prepared["draft"]["id"], approver="rule_based_policy",
+                          confirm="APPROVE")
             transition(db, app_id, "USER_APPROVED",
                        note="Rule-based policy approved the prepared application.")
             outcome = send(db, settings, app_id, confirm="SEND", queue=True,

@@ -76,6 +76,17 @@ Never put secrets in `config/*.yaml`. Never commit `.env`.
 | `daily_limit` | `5` | Advisory manual-send cap |
 | `require_approval` | `true` | Approval before export/send |
 
+### `apply`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `resume_library` | `{}` | role family -> absolute PDF path for rule-based sends |
+| `resume_fallback` | empty | PDF used when the family has no entry |
+
+Every path must be an absolute PDF the candidate built through the resume
+harness. The library only fills an empty `resume_ref`; it never overrides an
+application that already points at a tailored file.
+
 ### `scheduler`
 
 | Key | Default | Meaning |
@@ -94,6 +105,7 @@ Never put secrets in `config/*.yaml`. Never commit `.env`.
 | `dashboard` | `true` | In-app notifications |
 | `desktop` | `true` | `notify-send` when available |
 | `email` | `false` | Email notifications are not configured |
+| `whatsapp_web` | `false` | Local WhatsApp Web text to your own number (see `docs/WHATSAPP_WEB.md`) |
 
 ### `security`
 

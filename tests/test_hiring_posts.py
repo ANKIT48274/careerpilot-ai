@@ -146,3 +146,13 @@ class TestRecording:
         row = db.one("SELECT injection_flags_json FROM job WHERE id = ?", (result["job_id"],))
         assert row["injection_flags_json"] not in ("", "[]", "null")
         assert "attacker@evil.test" != (result["application_route"] or {}).get("email")
+
+
+class TestNumericCompanyNames:
+    def test_company_starting_with_a_digit_is_parsed(self, settings):
+        post = parse_post(
+            "9USRcraft is hiring.\nAppSec VAPT Professional | Mumbai\n"
+            "Send your resume to hr_admin@9usrcraft.com\n", settings=settings)
+        assert post.company == "9USRcraft"
+        assert post.location == "Mumbai"
+        assert post.application_email == "hr_admin@9usrcraft.com"

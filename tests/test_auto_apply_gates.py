@@ -214,6 +214,7 @@ class TestRuleBasedSend:
         return app_id
 
     def test_send_blocked_without_resume(self, db, settings, make_job, monkeypatch):
+        settings.settings["apply"] = {}  # no resume library in this test
         job_id = _make(db, make_job)
         app_id = self._ready(db, settings, job_id, None)
         _enable_rule_based(db)

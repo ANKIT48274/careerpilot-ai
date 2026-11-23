@@ -116,7 +116,7 @@ def draft_outreach(db, settings, application_id: str, kind: str, *,
 
     body_parts: list[str] = [greeting]
     if kind == "application_email":
-        subject = f"Application: {title} — {{NAME}}"
+        subject = f"Application: {title} — {{{{NAME}}}}"
         body_parts.append(
             f"{_grounded_paragraph(company, title, evidence, req)}\n\n"
             f"I have attached my resume for the role and would be glad to discuss how my verified experience fits your requirements."

@@ -122,11 +122,11 @@ def find_title(text: str, settings) -> str | None:
 
 def find_company(text: str) -> str | None:
     patterns = (
-        re.compile(r"\b([A-Z][\w&.'\-]*(?:[ \t]+[A-Z][\w&.'\-]*){0,3})[ \t]+is[ \t]+hiring\b", re.I),
+        re.compile(r"\b([A-Z0-9][\w&.'\-]*(?:[ \t]+[A-Z0-9][\w&.'\-]*){0,3})[ \t]+is[ \t]+hiring\b", re.I),
         re.compile(r"\bhiring\b[ \t]*:?[ \t]*(?:for[ \t]+)?[^\n]{0,80}?\bat[ \t]+"
-                   r"([A-Z][\w&.'\-]*(?:[ \t]+[A-Z][\w&.'\-]*){0,3})", re.I),
+                   r"([A-Z0-9][\w&.'\-]*(?:[ \t]+[A-Z0-9][\w&.'\-]*){0,3})", re.I),
         re.compile(r"\b(?:company|organisation|organization)\s*[:\-]\s*"
-                   r"([A-Z][\w&.'\-]*(?:[ \t]+[\w&.'\-]+){0,3})", re.I),
+                   r"([A-Z0-9][\w&.'\-]*(?:[ \t]+[\w&.'\-]+){0,3})", re.I),
     )
     for pattern in patterns:
         match = pattern.search(text or "")

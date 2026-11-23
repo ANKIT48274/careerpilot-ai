@@ -176,6 +176,19 @@ outreach:
 gmail:
   alert_limit: 20           # alert emails read per daily run (newest first)
 
+apply:
+  # Resumes already built and reviewed through the resume harness. A rule-based
+  # send attaches the matching one instead of blocking on an empty resume_ref.
+  resume_library:
+    offsec: /home/ankit/Documents/resume/01_Ankit_Patidar_Junior_Penetration_Tester.pdf
+    web_api: /home/ankit/Documents/resume/05_Ankit_Patidar_Web_API_Penetration_Tester.pdf
+    network_security: /home/ankit/Documents/resume/04_Ankit_Patidar_Network_Security_Engineer.pdf
+    ai_security: /home/ankit/Documents/resume/06_Ankit_Patidar_AI_Security_Engineer.pdf
+    general_cyber: /home/ankit/Documents/resume/08_Ankit_Patidar_Final_General_Resume.pdf
+    soc: /home/ankit/Documents/resume/02_Ankit_Patidar_Cyber_Security_Analyst.pdf
+    it_infra: /home/ankit/Documents/resume/04_Ankit_Patidar_Network_Security_Engineer.pdf
+  resume_fallback: /home/ankit/Documents/resume/08_Ankit_Patidar_Final_General_Resume.pdf
+
 scheduler:
   enabled: false            # never auto-enabled; requires explicit CLI approval
   time: "08:30"

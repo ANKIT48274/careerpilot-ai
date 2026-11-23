@@ -52,9 +52,20 @@ for automatic sends and are never relaxed by policy:
 | `duplicate_application` / `recipient_history` | no prior submission and no recent contact |
 | resume | `resume_ref` is an absolute PDF path that exists, is non-empty, under 8 MiB, and starts with `%PDF-` |
 
-The resume is attached as a real PDF attachment. If it is missing or invalid the
-application stays in the manual review queue and nothing is sent. Gmail API is
-the only provider that can carry the attachment.
+If `resume_ref` is empty, the send falls back to `apply.resume_library` in
+`config/settings.yaml`: a role family maps to a resume the candidate already
+built and reviewed through the resume harness, with `apply.resume_fallback` as
+the last resort. The chosen path is written back to the application, so the
+audit trail names the exact file that was attached.
+
+The resume is attached as a real PDF attachment. If the library has no match and
+`resume_ref` is empty, the application stays in the manual review queue and
+nothing is sent. Gmail API is the only provider that can carry the attachment.
+
+A post imported with `linkedin import-post --confirm IMPORT` is candidate-supplied
+and confirmed, so it is treated as a complete description (it is not an alert
+excerpt). It still needs the published email, an approved family and the score
+floor.
 
 If a job came from an alert email, the stored text is a stub and will never pass
 `full_jd`. Replace it with the real posting before expecting anything to send:
@@ -173,3 +184,15 @@ careerpilot linkedin import-post --file POST.txt --confirm IMPORT
 careerpilot linkedin import-job --url URL --title TITLE --company COMPANY
 careerpilot email-routes show JOB_ID
 ```
+
+
+### What the queue does for each eligible job
+
+1. `prepare` creates the application and a signed email draft.
+2. the queue approves that draft on behalf of the active rule-based policy;
+3. the application moves to `USER_APPROVED`;
+4. `send` re-checks every gate, attaches the resume, sends through Gmail API and
+   records the message id, timestamp and attachment name.
+
+Step 2 is what makes a fully automatic send possible; an unapproved draft is
+refused by `send`, so a queue that skipped it sent nothing.
