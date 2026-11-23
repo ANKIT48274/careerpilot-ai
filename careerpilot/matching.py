@@ -17,6 +17,21 @@ from .models import CandidateEvidence, skill_matches
 from .requirements import Requirements, extract_requirements, load_requirements, save_requirements
 from .store import get_job
 
+
+def _is_target_title(job: dict[str, Any], settings) -> bool:
+    """Reuse the discovery title gate so matching cannot drift from scanning.
+
+    Without this gate the skill, location and freshness points alone lift an
+    unrelated posting ("Wipro Customer Service") into the 70s, which is
+    dangerous once rule-based auto-apply is on.
+    """
+    search = settings.section("search") if settings is not None else {}
+    return title_matches(
+        job.get("title") or "",
+        search.get("roles") or [],
+        search.get("title_exclude_tokens") or [],
+    )
+
 DEFAULT_WEIGHTS = {
     "mandatory_skills": 30,
     "preferred_skills": 10,
@@ -194,6 +209,7 @@ def match_job(
     weights: dict[str, float] | None = None,
     preferences: dict[str, Any] | None = None,
     thresholds: dict[str, float] | None = None,
+    settings=None,
 ) -> dict[str, Any]:
     weights = {**DEFAULT_WEIGHTS, **(weights or {})}
     preferences = preferences or {}
@@ -244,6 +260,13 @@ def match_job(
     raw = sum(score * weight for score, weight, _ in breakdown.values())
     score = round(100.0 * raw / total_weight, 1)
 
+    off_target = settings is not None and not _is_target_title(job, settings)
+    if off_target:
+        # Skill, location and freshness points can carry an unrelated posting
+        # above the auto-apply threshold. Cap it instead of letting the score
+        # hide the fact that the title is not a target role.
+        score = min(score, float(thresholds.get("weak", 35)) - 1.0)
+
     reasons = [reason for _, _, reason in breakdown.values()]
     evidence_lines = [f"Directly supported: {s}" for s in direct]
     for skill in transferable:
@@ -261,6 +284,10 @@ def match_job(
     missing_lines.extend(n for n in proj_notes if n not in missing_lines)
 
     concerns = []
+    if off_target:
+        concerns.append(
+            "Title is outside the target role families; the score is capped and this job must not be auto-applied."
+        )
     years = _candidate_years(evidence)
     if job.get("exp_min") is not None and float(job["exp_min"]) > years + 1:
         concerns.append(
@@ -344,7 +371,7 @@ def stored_match(db, job_id: str, profile_revision: str | None = None) -> dict[s
 
 
 def analyze_job(db, job_id: str, evidence: CandidateEvidence, *, weights=None, preferences=None,
-                thresholds=None) -> dict[str, Any]:
+                thresholds=None, settings=None) -> dict[str, Any]:
     job = get_job(db, job_id)
     if not job:
         raise ValueError(f"job not found: {job_id}")
@@ -352,7 +379,8 @@ def analyze_job(db, job_id: str, evidence: CandidateEvidence, *, weights=None, p
     if not req.mandatory and not req.preferred:
         req = extract_requirements(job.get("description", ""), job.get("title", ""))
         save_requirements(db, job_id, req)
-    result = match_job(job, evidence, req, weights=weights, preferences=preferences, thresholds=thresholds)
+    result = match_job(job, evidence, req, weights=weights, preferences=preferences,
+                       thresholds=thresholds, settings=settings)
     save_match(db, job_id, result)
     return result
 

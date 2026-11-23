@@ -331,7 +331,8 @@ def analyze_jobs(db: Database, settings, *, limit: int = 100, force: bool = Fals
     errors: list[str] = []
     for row in rows:
         try:
-            analyze_job(db, row["id"], evidence, weights=weights, preferences=preferences, thresholds=thresholds)
+            analyze_job(db, row["id"], evidence, weights=weights, preferences=preferences,
+                        thresholds=thresholds, settings=settings)
             analyzed += 1
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{row['id']}: {exc}")

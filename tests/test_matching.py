@@ -140,6 +140,20 @@ class TestPersistence:
         assert latest["profile_revision"] in {"rev-a", "rev-b"}
 
 
+class TestTargetTitleGate:
+    def test_an_off_target_title_is_capped(self, settings):
+        result = match_job(_job(title="Wipro is Hiring For Customer Service"),
+                           _evidence(), preferences=_prefs(), settings=settings)
+        assert result["score"] <= 34
+        assert result["verdict"] == "poor"
+        assert any("outside the target role families" in c for c in result["concerns"])
+
+    def test_a_target_title_keeps_its_score(self, settings):
+        result = match_job(_job(), _evidence(), preferences=_prefs(), settings=settings)
+        assert result["score"] > 34
+        assert not any("outside the target role families" in c for c in result["concerns"])
+
+
 class TestTitleRelevance:
     def test_relevant_and_irrelevant(self):
         roles = ["Security Analyst", "Penetration Tester"]

@@ -561,7 +561,8 @@ def cmd_jobs(args) -> int:
             analyze_job(db, job["id"], evidence,
                         weights=settings.get("matching.weights", {}),
                         preferences=candidate_preferences(db),
-                        thresholds=settings.get("matching.recommendation_thresholds", {}))
+                        thresholds=settings.get("matching.recommendation_thresholds", {}),
+                        settings=settings)
         result = create_application(db, job["id"], notes=args.notes)
         if args.json:
             emit(result, True)

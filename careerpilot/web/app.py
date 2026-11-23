@@ -404,7 +404,8 @@ async def job_analyze(request: Request, job_id: str):
         raise HTTPException(409, f"No candidate projection: {status.get('error')}")
     analyze_job(db, job_id, evidence, weights=settings.get("matching.weights", {}),
                 preferences=candidate_preferences(db),
-                thresholds=settings.get("matching.recommendation_thresholds", {}))
+                thresholds=settings.get("matching.recommendation_thresholds", {}),
+                settings=settings)
     return RedirectResponse(f"/jobs/{job_id}", status_code=303)
 
 
@@ -435,7 +436,8 @@ async def job_shortlist(request: Request, job_id: str):
     if evidence:
         analyze_job(db, job_id, evidence, weights=settings.get("matching.weights", {}),
                     preferences=candidate_preferences(db),
-                    thresholds=settings.get("matching.recommendation_thresholds", {}))
+                    thresholds=settings.get("matching.recommendation_thresholds", {}),
+                    settings=settings)
     result = create_application(db, job_id)
     app_id = result["application"]["id"]
     return RedirectResponse(f"/applications/{app_id}", status_code=303)
