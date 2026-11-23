@@ -166,8 +166,13 @@ def parse_salary(text: str) -> SalaryInfo:
     if not text:
         return SalaryInfo(None, None, None, None, "")
     snippet = text[:400]
+    # An experience range ("0 to 5 years") is not money; a nearby "Lacs PA"
+    # must not turn it into a salary band.
+    snippet = re.sub(r"\b\d{1,2}(?:\.\d+)?\s*(?:-|\u2013|to)\s*\d{1,2}(?:\.\d+)?\s*"
+                     r"(?:years?|yrs?|months?)\b", " ", snippet, flags=re.I)
+    snippet = re.sub(r"\b\d{1,2}(?:\.\d+)?\s*(?:years?|yrs?)\b", " ", snippet, flags=re.I)
     lower = snippet.lower()
-    if not re.search(r"(salary|compensation|ctc|package|stipend|per annum|lpa|per month)", lower):
+    if not re.search(r"(salary|compensation|ctc|package|stipend|per annum|\blpa\b|\blacs?\b|\bpa\b|per month)", lower):
         return SalaryInfo(None, None, None, None, "")
 
     currency = None
@@ -177,10 +182,11 @@ def parse_salary(text: str) -> SalaryInfo:
             break
     if currency is None and re.search(r"\b(inr|usd|eur|gbp)\b", lower):
         currency = re.search(r"\b(inr|usd|eur|gbp)\b", lower).group(1).upper()
-    if currency is None and ("₹" in snippet or "lpa" in lower or "ctc" in lower or "inr" in lower):
+    if currency is None and ("₹" in snippet or "lpa" in lower or "ctc" in lower
+                            or "inr" in lower or "lac" in lower or re.search(r"\brs\.?\b", lower)):
         currency = "INR"
 
-    unit_pattern = r"(k|lpa|lakhs?|per annum|p\.a\.|/year|/yr|per month|/month|monthly)?"
+    unit_pattern = r"(k|lpa|lacs?|lakhs?|per annum|p\.a\.|/year|/yr|per month|/month|monthly)?"
 
     def _amount(raw: str) -> float | None:
         try:
@@ -190,11 +196,13 @@ def parse_salary(text: str) -> SalaryInfo:
 
     def _apply(amount: float, unit: str) -> float:
         unit = (unit or "").strip().lower()
-        if unit in {"lpa", "lakh", "lakhs"}:
-            return amount * 100_000
+        if unit in {"lpa", "lac", "lacs", "lakh", "lakhs"}:
+            # "50,000-1.25 Lacs PA" mixes a rupee figure with a lakh figure.
+            return amount * 100_000 if amount < 1_000 else amount
         if unit == "k":
             return amount * 1_000
-        if amount < 1_000 and ("lpa" in lower or "lakh" in lower or "ctc" in lower):
+        if amount < 1_000 and ("lpa" in lower or "lakh" in lower or "lac" in lower
+                          or "ctc" in lower):
             return amount * 100_000
         return amount
 

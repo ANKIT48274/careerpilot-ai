@@ -46,7 +46,23 @@ class TestStatus:
         assert state["enabled"] is True
         assert state["configured"] is True
         assert state["missing"] == []
+        assert state["issues"] == []
+        assert state["ready_to_send"] is True
         assert state["templates"]["digest"] == "careerpilot_daily_digest"
+
+    def test_malformed_recipient_is_reported_without_a_network_call(self, configured):
+        configured.setenv(whatsapp.RECIPIENT, "98-0000")
+        state = whatsapp.status()
+        assert state["configured"] is True
+        assert state["ready_to_send"] is False
+        assert any("E.164" in issue for issue in state["issues"])
+
+    def test_missing_templates_are_reported(self, configured):
+        configured.delenv(whatsapp.TEMPLATE_DIGEST)
+        configured.delenv(whatsapp.TEMPLATE_ALERT)
+        state = whatsapp.status()
+        assert state["ready_to_send"] is False
+        assert any("template" in issue for issue in state["issues"])
 
     def test_status_never_contains_the_token(self, configured):
         serialized = repr(whatsapp.status())

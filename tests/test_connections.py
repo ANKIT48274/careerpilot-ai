@@ -79,6 +79,10 @@ class TestHonesty:
                 continue
             if row["id"] in {"instahyre", "cutshort", "iimjobs", "apna", "wellfound", "workday"}:
                 continue
+            if row["id"] == "feeds" and not row["configured"]:
+                # The seeded feed placeholder is not a configured pipeline.
+                assert row["live_tested"] is False
+                continue
             assert row["live_tested"] is bool(source.get("live_tested")), source["id"]
 
     def test_gmail_is_not_connected_without_a_token(self, matrix):
@@ -103,6 +107,9 @@ class TestHonesty:
 
 class TestFailedRunsWithdrawClaims:
     def test_a_failed_last_run_is_not_reported_as_live_tested(self, db, settings):
+        from careerpilot.store import add_feed
+
+        add_feed(db, "Alert feed", "https://example.org/jobs.xml")
         db.execute(
             "UPDATE job_source SET health_status = 'error', last_error = 'blocked URL (empty URL)' "
             "WHERE id = 'feeds'"
@@ -113,6 +120,17 @@ class TestFailedRunsWithdrawClaims:
         assert row["state"] == "PARTIALLY_AVAILABLE"
         assert any("empty URL" in item for item in row["missing"])
         assert row["action"]
+
+    def test_an_empty_feed_registry_is_not_a_failed_run(self, db, settings):
+        db.execute(
+            "UPDATE job_source SET health_status = 'error', last_error = 'blocked URL (empty URL)' "
+            "WHERE id = 'feeds'"
+        )
+        row = _row(connections.build(settings, db, probe_harness=False), "feeds")
+        assert row["configured"] is False
+        assert row["state"] == "PARTIALLY_AVAILABLE"
+        assert all("empty URL" not in item for item in row["missing"])
+        assert any("No candidate-supplied alert feed" in item for item in row["missing"])
 
     def test_a_healthy_source_keeps_its_live_tested_state(self, db, settings):
         db.execute(

@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import os
 from email.message import EmailMessage
+from pathlib import Path
 from typing import Any
 
 from ..db import Database, now_iso
@@ -29,14 +30,23 @@ from .auth import (
 )
 
 PLACEHOLDER_MARKERS = ("{{", "}}")
+MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 
 
-def build_raw_message(*, from_addr: str, to_addr: str, subject: str, body: str) -> str:
+def build_raw_message(*, from_addr: str, to_addr: str, subject: str, body: str,
+                      attachment_path: Path | None = None) -> str:
     message = EmailMessage()
     message["From"] = from_addr
     message["To"] = to_addr
     message["Subject"] = subject
     message.set_content(body)
+    if attachment_path is not None:
+        message.add_attachment(
+            attachment_path.read_bytes(),
+            maintype="application",
+            subtype="pdf",
+            filename=attachment_path.name,
+        )
     return base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
 
 
@@ -45,7 +55,8 @@ def send_flag_enabled() -> bool:
 
 
 def send_draft(db: Database, settings, draft_id: str, *, confirm: str,
-               client: Any | None = None) -> dict[str, Any]:
+               client: Any | None = None,
+               attachment_path: Path | None = None) -> dict[str, Any]:
     if confirm != "SEND":
         raise ValueError("Sending requires confirm='SEND'.")
     if not send_flag_enabled():
@@ -76,8 +87,21 @@ def send_draft(db: Database, settings, draft_id: str, *, confirm: str,
     if not account:
         raise GmailAuthError("Connected Gmail account is unknown; run: careerpilot gmail connect")
 
+    if attachment_path is not None:
+        path = Path(attachment_path).expanduser()
+        if not path.is_file():
+            raise ValueError(f"Attachment is not a readable file: {path}")
+        if path.suffix.lower() != ".pdf":
+            raise ValueError(f"Attachment is not a PDF: {path}")
+        size = path.stat().st_size
+        if size == 0 or size > MAX_ATTACHMENT_BYTES:
+            raise ValueError(f"Attachment size is invalid ({size} bytes): {path}")
+        if path.open("rb").read(5) != b"%PDF-":
+            raise ValueError(f"Attachment is not a valid PDF: {path}")
+
     client = client or connected_client(settings)
-    raw = build_raw_message(from_addr=account, to_addr=recipient, subject=subject, body=body)
+    raw = build_raw_message(from_addr=account, to_addr=recipient, subject=subject,
+                            body=body, attachment_path=attachment_path)
     result = client.send_raw(raw)
     message_id = result.get("id")
     thread_id = result.get("threadId")

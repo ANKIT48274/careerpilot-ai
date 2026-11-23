@@ -77,6 +77,23 @@
 </section>
 
 <section class="card" style="margin-top:1rem">
+  <h2>WhatsApp (Meta Cloud API)</h2>
+  <div class="grid cols-4">
+    <div class="card stat {% if not whatsapp.enabled %}warn{% endif %}"><div class="n">{{ 'On' if whatsapp.enabled else 'Off' }}</div><div class="l">Enabled</div></div>
+    <div class="card stat {% if not whatsapp.configured %}warn{% endif %}"><div class="n">{{ 'Yes' if whatsapp.configured else 'No' }}</div><div class="l">Credentials</div></div>
+    <div class="card stat {% if not whatsapp.ready_to_send %}warn{% endif %}"><div class="n">{{ 'Yes' if whatsapp.ready_to_send else 'No' }}</div><div class="l">Ready to send</div></div>
+    <div class="card stat"><div class="n">{{ whatsapp.live_test }}</div><div class="l">Live test</div></div>
+  </div>
+  <p class="small muted" style="margin-top:.6rem">
+    Template messages only. No WhatsApp Web automation, QR pairing or session cookies.
+    {% if whatsapp.missing %}<br>Missing: {{ whatsapp.missing|join(', ') }}.{% endif %}
+    {% if whatsapp.issues %}<br>Local issues: {{ whatsapp.issues|join('; ') }}.{% endif %}
+    <br>Setup is documented in <code>docs/WHATSAPP_INTEGRATION.md</code>;
+    <a href="{{ whatsapp.docs.cloud_api }}" rel="noreferrer noopener" target="_blank">official Cloud API docs</a>.
+  </p>
+</section>
+
+<section class="card" style="margin-top:1rem">
   <h2>Scan history</h2>
   {% if scans %}
   <div class="table-wrap"><table>

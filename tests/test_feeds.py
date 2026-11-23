@@ -70,11 +70,43 @@ class TestFeedStorage:
     @pytest.mark.parametrize("name, url, message", [
         ("", FEED_URL, "name is required"),
         ("Feed", "", "must start with http"),
+        ("Feed", "   ", "must start with http"),
         ("Feed", "ftp://example.org/feed.xml", "must start with http"),
     ])
     def test_invalid_input_is_rejected(self, db, name, url, message):
         with pytest.raises(ValueError, match=message):
             add_feed(db, name, url)
+        assert list_feeds(db) == []
+
+    def test_empty_url_never_creates_a_record(self, db):
+        with pytest.raises(ValueError):
+            add_feed(db, "Placeholder", " \t\n ")
+        assert list_feeds(db) == []
+        assert db.one("SELECT COUNT(*) AS n FROM job_source WHERE kind = 'feed'")["n"] == 1
+
+
+class TestFeedValidationWithoutNetwork:
+    def test_empty_url_is_rejected_before_any_request(self):
+        from careerpilot.connectors.feeds import FeedConnector
+        from careerpilot.connectors.base import FetchError
+
+        class ExplodingClient:
+            def get(self, *args, **kwargs):  # pragma: no cover - must not run
+                raise AssertionError("network request attempted for an empty feed URL")
+
+        connector = FeedConnector(client=ExplodingClient())
+        with pytest.raises(FetchError, match="feed URL is empty"):
+            connector.fetch_feed("")
+        with pytest.raises(FetchError, match="feed URL is empty"):
+            connector.fetch_feed("   ")
+
+    def test_invalid_scheme_is_rejected_with_a_clear_message(self):
+        from careerpilot.connectors.feeds import FeedConnector
+        from careerpilot.connectors.base import FetchError
+
+        connector = FeedConnector(client=object())
+        with pytest.raises(FetchError, match="invalid feed URL"):
+            connector.fetch_feed("ftp://example.org/feed.xml")
 
     def test_enable_disable_and_remove(self, db):
         feed = add_feed(db, "Naukri", FEED_URL)

@@ -51,6 +51,7 @@ from ..tracker import (
     due_follow_ups, events, get_application, kanban, list_applications,
     rejection_analysis, schedule_follow_up, tracker_stats, transition,
 )
+from ..whatsapp import status as whatsapp_status
 from ..companies import company_facts
 
 settings = get_settings()
@@ -896,6 +897,7 @@ def automation_page(request: Request):
     scans = [dict(r) for r in db.query("SELECT * FROM scan_history ORDER BY started_at DESC LIMIT 25")]
     return _render(request, "automation.html", session, status=status, scans=scans,
                    gmail=gmail_auth.status(settings, db),
+                   whatsapp=whatsapp_status(),
                    scheduler_pref=get_preference(db, "scheduler"))
 
 

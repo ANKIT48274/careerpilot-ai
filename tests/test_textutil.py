@@ -48,6 +48,15 @@ class TestSalaryParsing:
         assert info.min_amount == 25000
         assert info.period == "month"
 
+    def test_lacs_pa_range(self):
+        info = parse_salary("Rs 3-5 Lacs PA")
+        assert info.min_amount == 300000 and info.max_amount == 500000
+        assert info.currency == "INR" and info.period == "year"
+
+    def test_not_disclosed_stays_none(self):
+        info = parse_salary("Not disclosed")
+        assert info.min_amount is None and info.max_amount is None
+
     def test_missing_salary_stays_none(self):
         info = parse_salary("Competitive compensation.")
         assert info.min_amount is None and info.max_amount is None
@@ -96,3 +105,18 @@ class TestSanitisation:
 
     def test_extract_email(self):
         assert extract_emails("Contact recruiting@acme.com or Recruiting@ACME.com") == ["recruiting@acme.com"]
+
+
+class TestSalaryNeverInvents:
+    def test_experience_range_is_not_a_salary(self):
+        info = parse_salary("Experience: 0 to 5 years\n\n3-4 Lacs PA")
+        assert (info.min_amount, info.max_amount) == (300000, 400000)
+
+    def test_duration_alone_is_not_a_salary(self):
+        info = parse_salary("Experience: 0 to 5 years")
+        assert info.min_amount is None and info.max_amount is None
+
+    def test_mixed_unit_range(self):
+        info = parse_salary("50,000-1.25 Lacs PA")
+        assert (info.min_amount, info.max_amount) == (50000, 125000)
+        assert info.period == "year"

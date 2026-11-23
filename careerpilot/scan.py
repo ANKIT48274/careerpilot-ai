@@ -309,14 +309,17 @@ def scan_jobs(
     return summary
 
 
-def analyze_jobs(db: Database, settings, *, limit: int = 100, force: bool = False) -> dict[str, Any]:
+def analyze_jobs(db: Database, settings, *, limit: int = 100, force: bool = False,
+                 job_ids: list[str] | None = None) -> dict[str, Any]:
     evidence, status = load_evidence(db, settings)
     if evidence is None:
         return {"analyzed": 0, "error": status.get("error") or "no candidate projection available", "profile": status}
     weights = settings.get("matching.weights", {})
     preferences = candidate_preferences(db)
     thresholds = settings.get("matching.recommendation_thresholds", {})
-    if force:
+    if job_ids:
+        rows = [{"id": job_id} for job_id in job_ids]
+    elif force:
         rows = db.query("SELECT id FROM job WHERE status IN ('new','active','unverified') ORDER BY discovered_at DESC LIMIT ?", (limit,))
     else:
         rows = db.query(

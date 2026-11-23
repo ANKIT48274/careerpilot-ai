@@ -6,7 +6,7 @@ import hashlib
 from typing import Any
 
 from .db import Database, new_id, now_iso
-from .dedupe import find_duplicate
+from .dedupe import ALERT_STUB_MARKER, find_duplicate
 from .models import NormalizedJob
 from .textutil import slugify
 from .urls import canonicalize_url
@@ -258,11 +258,30 @@ def list_feeds(db: Database) -> list[dict[str, Any]]:
     return feeds
 
 
+def feed_registry_summary(db: Database) -> dict[str, Any]:
+    """Whether any real alert feed URL is registered.
+
+    The seeded ``feeds`` job_source row is only a placeholder. Without at least
+    one row carrying a URL the feed pipeline is *not configured*, which is not
+    the same as failed. Callers use this to avoid surfacing a stale transport
+    error for an empty registry.
+    """
+    feeds = list_feeds(db)
+    return {
+        "registered": len(feeds),
+        "enabled": sum(1 for feed in feeds if feed.get("enabled")),
+        "configured": bool(feeds),
+        "state": "configured" if feeds else "not_configured",
+    }
+
+
 def add_feed(db: Database, name: str, url: str) -> dict[str, Any]:
     name = (name or "").strip()
     url = (url or "").strip()
     if not name:
         raise ValueError("A feed name is required.")
+    if not url:
+        raise ValueError("A feed URL is required and must start with http:// or https://.")
     if not url.lower().startswith(("http://", "https://")):
         raise ValueError("A feed URL must start with http:// or https://.")
     for existing in list_feeds(db):
@@ -410,7 +429,9 @@ def store_job(db: Database, job: NormalizedJob) -> dict[str, Any]:
                 existing["id"],
                 {"reason": dup.reason, "incoming_source": job.source_platform},
             )
-            return {"action": "duplicate", "job_id": existing["id"], "reason": dup.reason}
+            refreshed = _refresh_alert_stub(db, existing["id"], existing, job)
+            return {"action": "duplicate", "job_id": existing["id"], "reason": dup.reason,
+                    "refreshed": refreshed}
 
     company_id = job.company_id
     if not company_id:
@@ -426,6 +447,102 @@ def store_job(db: Database, job: NormalizedJob) -> dict[str, Any]:
     db.execute(sql, [row[c] for c in columns])
     db.audit("job.discovered", "job", job.id, {"platform": job.source_platform, "title": job.title})
     return {"action": "new", "job_id": job.id, "reason": ""}
+
+
+ALERT_STUB_MARKER = ALERT_STUB_MARKER  # re-exported for existing callers
+# Facts an alert parser can improve on a later run. Only ever applied to a
+# system-generated alert stub, never to candidate-edited text.
+ALERT_FACT_FIELDS = (
+    "description", "location", "employment_type", "exp_min", "exp_max",
+    "exp_basis", "published_date", "salary_min", "salary_max", "salary_currency",
+    "application_url", "source_job_ref", "raw_json",
+)
+
+
+def _refresh_alert_stub(db: Database, job_id: str, existing: Any, job: NormalizedJob) -> bool:
+    """Refresh a stored alert excerpt when a re-import parses more of the card.
+
+    The description is only replaced by another alert excerpt from the same
+    portal; a candidate-supplied full description is never overwritten.
+    """
+    previous = (existing["description"] or "").lower()
+    incoming = (job.description or "").lower()
+    if ALERT_STUB_MARKER not in previous or ALERT_STUB_MARKER not in incoming:
+        return False
+    updates: dict[str, Any] = {}
+    for field in ALERT_FACT_FIELDS:
+        if field == "raw_json":
+            if job.raw:
+                updates[field] = json.dumps(job.raw, ensure_ascii=False)[:200000]
+            continue
+        value = getattr(job, field, None)
+        if value in (None, ""):
+            continue
+        updates[field] = value
+    if not updates:
+        return False
+    assignments = ", ".join(f"{key} = ?" for key in updates)
+    db.execute(
+        f"UPDATE job SET {assignments}, updated_at = ? WHERE id = ?",  # noqa: S608 - allow-listed keys
+        list(updates.values()) + [now_iso(), job_id],
+    )
+    db.audit("job.alert_refreshed", "job", job_id, {"fields": sorted(updates)})
+    return True
+
+
+JOB_DETAIL_FIELDS = (
+    "description",
+    "responsibilities",
+    "official_url",
+    "application_url",
+    "location",
+    "employment_type",
+)
+
+
+def update_job_details(db: Database, job_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+    """Replace candidate-verified job details. Never invents or merges silently.
+
+    Used when an alert stub is replaced by the full posting text the candidate
+    confirmed. The record keeps its id, discovery time and audit history.
+    """
+    from .textutil import sanitize_text
+
+    row = db.one("SELECT id, description, status FROM job WHERE id = ?", (job_id,))
+    if not row:
+        raise ValueError(f"job not found: {job_id}")
+    unknown = set(patch) - set(JOB_DETAIL_FIELDS)
+    if unknown:
+        raise ValueError(f"Unknown field(s): {', '.join(sorted(unknown))}")
+    updates: dict[str, Any] = {}
+    for key, value in patch.items():
+        if value is None:
+            continue
+        text = sanitize_text(str(value), 20000).strip()
+        if key in {"description", "responsibilities"} and not text:
+            raise ValueError(f"{key} must not be empty")
+        if key in {"official_url", "application_url"}:
+            from .urls import validate_public_url
+
+            validate_public_url(text)
+        updates[key] = text
+    if not updates:
+        raise ValueError("nothing to update")
+    if "description" in updates and "partial listing" in updates["description"].lower():
+        raise ValueError("description is still an alert excerpt; paste the full posting text")
+    now = now_iso()
+    assignments = ", ".join(f"{key} = ?" for key in updates)
+    values = list(updates.values()) + [now, now, job_id]
+    db.execute(
+        f"UPDATE job SET {assignments}, last_verified_at = ?, updated_at = ?, "  # noqa: S608 - keys allow-listed
+        "status = CASE WHEN status IN ('new','unverified','expired') THEN 'active' ELSE status END "
+        "WHERE id = ?",
+        values,
+    )
+    db.audit("job.details_updated", "job", job_id,
+             {"fields": sorted(updates), "chars": {k: len(v) for k, v in updates.items()}})
+    return {"job_id": job_id, "updated_fields": sorted(updates),
+            "description_chars": len(updates.get("description") or row["description"] or "")}
 
 
 def get_job(db: Database, job_id: str) -> dict[str, Any] | None:

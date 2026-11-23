@@ -68,7 +68,11 @@
       <td class="small">
         {% if row.capabilities %}
           {% for key, value in row.capabilities.items() %}
-            <span class="chip {% if value %}hit{% else %}miss{% endif %}">{{ key }}</span>
+            {% if value is mapping and value.state is defined %}
+              <span class="chip {% if value.state in ('LIVE_TESTED', 'AUTHORIZED', 'CONNECTED') %}hit{% elif value.state in ('BLOCKED', 'NOT_AVAILABLE') %}miss{% endif %}">{{ key }}: {{ value.state }}</span>
+            {% else %}
+              <span class="chip {% if value %}hit{% else %}miss{% endif %}">{{ key }}</span>
+            {% endif %}
           {% endfor %}
         {% else %}<span class="muted">{{ row.notes }}</span>{% endif %}
       </td>

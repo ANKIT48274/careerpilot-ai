@@ -37,6 +37,42 @@ Missing any of these is an error, not a warning:
 - a signature name (the public name only — contact details stay out of CareerPilot)
 - a score floor and a daily limit inside 0–100
 
+### Rule-based sends have extra hard gates
+
+A queue run evaluates every candidate in *strict* mode. These checks exist only
+for automatic sends and are never relaxed by policy:
+
+| Gate | What it requires |
+| --- | --- |
+| `job_active` | status is not closed/expired/removed/archived/filled, and `last_verified_at` is within 30 days |
+| `full_jd` | the stored description is a real posting: no `partial listing` / `Alert excerpt` marker, at least 600 characters, not truncated, and at least 2 extracted requirements |
+| `match_score` | stored score at or above `min_score` (JD-derived, not title-only) |
+| `role_family` / `family_allowed` | title classifies into an approved cyber family |
+| `published_email` / `recipient_affiliation` / `recipient_confidence` | an address literally published for applications, on the employer domain, medium/high confidence |
+| `duplicate_application` / `recipient_history` | no prior submission and no recent contact |
+| resume | `resume_ref` is an absolute PDF path that exists, is non-empty, under 8 MiB, and starts with `%PDF-` |
+
+The resume is attached as a real PDF attachment. If it is missing or invalid the
+application stays in the manual review queue and nothing is sent. Gmail API is
+the only provider that can carry the attachment.
+
+If a job came from an alert email, the stored text is a stub and will never pass
+`full_jd`. Replace it with the real posting before expecting anything to send:
+
+```bash
+careerpilot jobs update JOB_ID --file full-posting.json   # {"description": "..."}
+careerpilot jobs analyze --job-id JOB_ID                  # re-extract and re-score
+```
+
+Inspect the same gates without sending anything:
+
+```bash
+careerpilot apply check JOB_ID --strict
+careerpilot apply run --dry-run          # reports every candidate and its blockers
+```
+
+`--dry-run` never prepares, approves or sends, and writes no records.
+
 ## The application pipeline
 
 1. **Discover** the job (connector, alert email or candidate link).
@@ -107,6 +143,16 @@ Missing any of these is an error, not a warning:
   application, hands over the official URL and leaves CAPTCHA and legal
   confirmations to the candidate.
 - **Portal messaging.** Naukri, LinkedIn and similar portals are not automated.
+  Naukri's own Apply/Easy Apply form is prepared by `careerpilot naukri prepare`
+  and submitted by the candidate; the form itself is never driven automatically.
+- **LinkedIn write actions.** The authorized Composio toolkit also exposes post,
+  comment, delete and media-upload tools. CareerPilot records them as `BLOCKED`
+  and never calls them; the agent is instructed to use read tools only. LinkedIn
+  job search, messaging and application tools do not exist in the toolkit, so
+  none are claimed.
+- **Portal account access.** Naukri login, OTP, CAPTCHA and protected pages stay
+  with the candidate. Only alert mail, candidate-saved exports and status
+  notifications are read.
 - **Resume generation.** That belongs to Resume Harness (see
   `docs/RESUME_HARNESS_INTEGRATION.md`).
 
@@ -120,5 +166,10 @@ careerpilot apply approve APP_ID --confirm APPROVE
 careerpilot apply send APP_ID --confirm SEND
 careerpilot apply run --confirm SEND          # mode 3 only
 careerpilot email-routes scan --all
+careerpilot naukri prepare JOB_ID             # portal Apply/Easy Apply package
+careerpilot gmail naukri-status               # evidence-based portal status updates
+careerpilot linkedin status                   # Composio, OAuth and capability states
+careerpilot linkedin import-post --file POST.txt --confirm IMPORT
+careerpilot linkedin import-job --url URL --title TITLE --company COMPANY
 careerpilot email-routes show JOB_ID
 ```

@@ -19,13 +19,34 @@ KANBAN_COLUMNS = [
 ]
 TERMINAL = {"REJECTED", "WITHDRAWN", "CLOSED"}
 
+# Statuses that a candidate-supplied export or a notification email can evidence
+# directly. A historical application is recorded as it was reported; it does not
+# pretend to have walked through every intermediate lifecycle stage.
+IMPORTABLE_STATUSES = {
+    "APPLIED", "SHORTLISTED", "INTERVIEW", "TECHNICAL_ROUND", "HR_ROUND",
+    "OFFER", "REJECTED", "WITHDRAWN", "CLOSED",
+}
+
+# Evidence signals from portal notifications. A signal only changes the status
+# when the lifecycle allows that forward move; otherwise it is kept as an event
+# so the evidence is never lost or overstated.
+SIGNAL_STATUS = {
+    "submitted": "APPLIED",
+    "shortlisted": "SHORTLISTED",
+    "interview": "INTERVIEW",
+    "rejected": "REJECTED",
+    "offer": "OFFER",
+    "withdrawn": "WITHDRAWN",
+}
+SIGNAL_EVENT_ONLY = {"viewed", "assessment", "response", "profile_viewed"}
+
 # Forward-only transitions. ANY -> terminal is always allowed.
 TRANSITIONS = {
     "DISCOVERED": {"ANALYZED", "SHORTLISTED"},
     "ANALYZED": {"SHORTLISTED"},
-    "SHORTLISTED": {"RESUME_REQUESTED", "APPLICATION_READY"},
-    "RESUME_REQUESTED": {"RESUME_READY", "SHORTLISTED"},
-    "RESUME_READY": {"APPLICATION_READY"},
+    "SHORTLISTED": {"RESUME_REQUESTED", "APPLICATION_READY", "APPLIED"},
+    "RESUME_REQUESTED": {"RESUME_READY", "SHORTLISTED", "APPLIED"},
+    "RESUME_READY": {"APPLICATION_READY", "APPLIED"},
     "APPLICATION_READY": {"USER_APPROVED", "APPLIED"},
     "USER_APPROVED": {"APPLIED"},
     "APPLIED": {"FOLLOW_UP", "INTERVIEW", "REJECTED", "WITHDRAWN", "OFFER"},
@@ -61,6 +82,131 @@ def create_application(db, job_id: str, *, notes: str | None = None) -> dict[str
     )
     db.audit("application.created", "application", app_id, {"job_id": job_id})
     return {"created": True, "existing": False, "application": get_application(db, app_id)}
+
+
+def import_application(db, job_id: str, *, status: str, source: str,
+                       applied_on: str | None = None, confirmation: str | None = None,
+                       notes: str | None = None, actor: str = "user") -> dict[str, Any]:
+    """Record an application the candidate already submitted on a portal.
+
+    This is for candidate-supplied application exports (for example a Naukri
+    "applied jobs" page the candidate saved themselves). The status is recorded
+    exactly as reported, because the export is the evidence; the lifecycle's
+    intermediate stages are not fabricated.
+    """
+    status = (status or "").upper()
+    if status not in IMPORTABLE_STATUSES:
+        raise ValueError(
+            f"status {status!r} cannot be imported; allowed: {', '.join(sorted(IMPORTABLE_STATUSES))}"
+        )
+    if not (source or "").strip():
+        raise ValueError("an import source is required (where the evidence came from)")
+    if status == "APPLIED" and not (confirmation or "").strip():
+        raise ValueError("APPLIED needs the export evidence that confirms the submission")
+
+    existing = db.one("SELECT * FROM application WHERE job_id = ?", (job_id,))
+    if existing:
+        return {"created": False, "existing": True, "application": dict(existing),
+                "warning": "An application already exists for this job. Duplicate prevented."}
+    job = get_job(db, job_id)
+    if not job:
+        raise ValueError(f"job not found: {job_id}")
+
+    app_id = new_id("app")
+    now = now_iso()
+    db.execute(
+        "INSERT INTO application(id, job_id, company, title, job_url, deadline, status, "
+        "applied_on, submission_confirmation, notes, application_route, created_at, updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (app_id, job_id, job["company_name"], job["title"],
+         job.get("application_url") or job.get("official_url"), job.get("deadline"), status,
+         applied_on, confirmation, notes, "portal_manual", now, now),
+    )
+    db.execute(
+        "INSERT INTO application_event(application_id, at, kind, note) VALUES (?,?,?,?)",
+        (app_id, now, "application_imported",
+         f"Imported from {source}. Status recorded as {status}; no lifecycle stages were assumed."),
+    )
+    db.audit("application.imported", "application", app_id,
+             {"job_id": job_id, "status": status, "source": source}, actor=actor)
+    return {"created": True, "existing": False, "application": get_application(db, app_id)}
+
+
+def record_signal(db, application_id: str, signal: str, *, evidence: str,
+                  note: str | None = None, at: str | None = None,
+                  actor: str = "gmail") -> dict[str, Any]:
+    """Apply one evidence-backed portal notification to an application.
+
+    ``evidence`` must be a stable identifier (a Gmail message id is expected) so
+    the same notification can never be applied twice. A status move that the
+    lifecycle forbids is downgraded to an event instead of being forced.
+    """
+    signal = (signal or "").lower()
+    if not evidence:
+        raise ValueError("evidence identifier is required")
+    if signal not in SIGNAL_STATUS and signal not in SIGNAL_EVENT_ONLY:
+        raise ValueError(f"unknown signal: {signal}")
+    app = db.one("SELECT * FROM application WHERE id = ?", (application_id,))
+    if not app:
+        raise ValueError(f"application not found: {application_id}")
+
+    marker = f"[evidence:{evidence}]"
+    duplicate = db.one(
+        "SELECT 1 FROM application_event WHERE application_id = ? AND note LIKE ? LIMIT 1",
+        (application_id, f"%{marker}%"),
+    )
+    if duplicate:
+        return {"changed": False, "duplicate": True, "signal": signal,
+                "status": app["status"]}
+    if signal == "profile_viewed":
+        # Naukri profile views are not application evidence.
+        return {"changed": False, "ignored": True, "signal": signal,
+                "status": app["status"]}
+
+    base_note = (note or f"Naukri notification: {signal}").strip()
+    event_note = f"{base_note} {marker}"
+    event_time = at or now_iso()
+    target = SIGNAL_STATUS.get(signal)
+    changed = False
+    status_note = None
+    if target:
+        try:
+            result = transition(
+                db, application_id, target,
+                note=event_note,
+                confirmation=(f"{base_note} (evidence: {evidence})"
+                              if target == "APPLIED" else None),
+                actor=actor,
+            )
+            changed = bool(result.get("changed"))
+            if not changed:
+                # Already in that status: keep the evidence without a fake move.
+                db.execute(
+                    "INSERT INTO application_event(application_id, at, kind, note) "
+                    "VALUES (?,?,?,?)",
+                    (application_id, event_time, signal, event_note),
+                )
+        except ValueError as exc:
+            status_note = str(exc)
+            db.execute(
+                "INSERT INTO application_event(application_id, at, kind, note) "
+                "VALUES (?,?,?,?)",
+                (application_id, event_time, signal,
+                 f"{base_note} (status left unchanged: {status_note}) {marker}"),
+            )
+    else:
+        db.execute(
+            "INSERT INTO application_event(application_id, at, kind, note) VALUES (?,?,?,?)",
+            (application_id, event_time, signal, event_note),
+        )
+    current = db.one("SELECT status FROM application WHERE id = ?", (application_id,))
+    return {
+        "changed": changed,
+        "signal": signal,
+        "status_before": app["status"],
+        "status": current["status"] if current else app["status"],
+        "status_note": status_note,
+    }
 
 
 def get_application(db, application_id: str) -> dict[str, Any] | None:

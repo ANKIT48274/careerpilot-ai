@@ -25,7 +25,7 @@ the duplicate blocked, the message id recorded, a recruiter reply detected, the
 tracker updated, WhatsApp status reported and the dashboard rendered. Nothing
 leaves the machine.
 
-Latest run: **480 passed** (2026-11-18).
+Latest run: **617 passed** (2026-11-18).
 
 ## Coverage by area
 
@@ -49,6 +49,12 @@ Latest run: **480 passed** (2026-11-18).
 | `tests/test_application_prep.py` | Checklist, document gaps, question outlines, no submission, `REVIEWED` gate |
 | `tests/test_roles.py` | Role taxonomy counts, word-boundary classification, longest-title wins, evidence gates, coverage merge |
 | `tests/test_email_routes.py` | Address extraction, mailbox classification, explicit-instruction requirement, domain confidence, dedupe, idempotent recording |
+| `tests/test_auto_apply_gates.py` | Strict liveness/JD gates, resume PDF validation, Gmail attachment, queue dry run, daily limit, duplicate send |
+| `tests/test_job_update.py` | Candidate-supplied job detail patch, alert-marker rejection, requirement refresh, audit trail |
+| `tests/test_naukri_ingest.py` | Real Naukri card layout, repeated-link de-duplication, experience from the URL, alert-stub refresh |
+| `tests/test_naukri_integration.py` | No-API report, official page open, profile/application export imports, credential redaction, verified full-JD import and re-score, notification classification and dedupe, Easy Apply preparation |
+| `tests/test_linkedin_backend.py` | Backend link: key file/env and masking, write/paid/unknown slug refusal before any request, REST account discovery, MCP consumer-key transport (SSE, initialize, write-slug refusal), secret-free storage, error redaction, offline status, dashboard rows |
+| `tests/test_linkedin_integration.py` | OpenCode V2 MCP parsing, duplicate/disabled server handling, catalogue read/write validation, secret redaction, OAuth-gated states, live-test gating, failed-read blocking, paid-job-tool honesty, dashboard honesty, LinkedIn post/job imports |
 | `tests/test_apply.py` | Mode validation, `ENABLE AUTO APPLY` phrase, eligibility gates, prepare/approve/send, duplicates, queue guards |
 | `tests/test_hiring_posts.py` | Post parsing, missing facts stay missing, non-application addresses, recording, untrusted-text flags |
 | `tests/test_alert_parse.py` | Portal alert parsing: portal detection, block extraction, title/company disambiguation, HTML bodies, injection safety |

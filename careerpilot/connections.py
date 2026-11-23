@@ -20,10 +20,11 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import __version__, source_matrix, whatsapp
+from . import __version__, linkedin as linkedin_mcp, source_matrix, whatsapp
 from .db import Database, now_iso
 from .gmail import auth as gmail_auth
 from .scheduler import status as scheduler_status
+from .store import feed_registry_summary
 
 TZ = ZoneInfo("Asia/Kolkata")
 
@@ -119,12 +120,15 @@ APPLY_METHOD = {
     "automated": "employer form (manual submit)",
     "alert": "manual on portal",
     "alert/manual": "manual on portal",
+    "alert/manual + candidate exports": "portal Apply/Easy Apply (prepared, manual submit)",
+    "alert/manual + Composio read-only": "candidate submits on LinkedIn (never automated)",
     "manual": "manual on portal",
 }
 
 PORTAL_ACTIONS = {
-    "naukri": "Create a Naukri job alert, keep it pointed at your Gmail address, then run: "
-              "careerpilot gmail alerts",
+    "naukri": "Job alerts: careerpilot gmail alerts. Application updates: "
+              "careerpilot gmail naukri-status. Account imports and Easy Apply prep: "
+              "careerpilot naukri status. No login automation; pages open in your browser.",
     "linkedin": "Turn on LinkedIn job-alert emails, then run: careerpilot gmail alerts. "
                 "Candidate-supplied post/job URLs can be imported directly.",
     "indeed": "Create an Indeed India alert email, then run: careerpilot gmail alerts",
@@ -145,6 +149,7 @@ def _discovery_rows(settings, db: Database, *, gmail_connected: bool) -> list[di
     enabled = _enabled_sources(settings)
     health = _source_health(db)
     counts = _job_counts(db)
+    feed_state = feed_registry_summary(db)
     rows: list[dict[str, Any]] = []
 
     alias_map = {"feeds": "feed", "careers_page": "careers_page", "manual_import": "manual"}
@@ -162,9 +167,14 @@ def _discovery_rows(settings, db: Database, *, gmail_connected: bool) -> list[di
 
         # The static matrix records that a pipeline worked at build time. If the
         # last stored run failed, the platform is not live-tested *now*, so the
-        # claim is withdrawn and the failure is shown instead.
+        # claim is withdrawn and the failure is shown instead. An empty alert
+        # feed registry has simply never run; its seeded placeholder must not
+        # carry a stale transport error.
         blocked_error = None
-        if source_row.get("health_status") == "error":
+        if sid == "feeds" and not feed_state["configured"]:
+            configured = False
+            live = False
+        elif source_row.get("health_status") == "error":
             blocked_error = source_row.get("last_error") or "the last run failed"
             live = False
 
@@ -196,9 +206,12 @@ def _discovery_rows(settings, db: Database, *, gmail_connected: bool) -> list[di
         if blocked_error:
             state = "PARTIALLY_AVAILABLE"
             missing = missing + [f"Last run failed: {blocked_error}"]
+        if sid == "feeds" and not feed_state["configured"]:
+            state = "PARTIALLY_AVAILABLE"
+            missing = missing + ["No candidate-supplied alert feed URL registered"]
 
         action = PORTAL_ACTIONS.get(sid) or ""
-        if sid == "feeds" and blocked_error:
+        if sid == "feeds" and (blocked_error or not feed_state["configured"]):
             action = ('Add an alert feed URL, then test it: careerpilot sources feed add '
                       '--name "<name>" --url "<feed url>"')
         rows.append({
@@ -223,7 +236,101 @@ def _discovery_rows(settings, db: Database, *, gmail_connected: bool) -> list[di
             "action": action,
             "notes": source["terms"],
         })
+        if sid == "naukri":
+            rows[-1]["capabilities"] = {
+                "alert_emails": "read-only through Gmail",
+                "profile_export_import": "candidate-supplied, credential fields dropped",
+                "application_export_import": "candidate-supplied, evidence-only",
+                "full_jd_import": "verified by company, designation, location and job id",
+                "status_notifications": "read-only, evidence-gated, one message applied once",
+                "easy_apply_preparation": "resume + truthful answers; candidate submits",
+                "account_login": "not automated and never stored",
+            }
+        if sid == "linkedin":
+            data = linkedin_mcp.status(db)
+            rows[-1].update({
+                "state": linkedin_mcp.overall_state(data),
+                "configured": bool((data["opencode"].get("composio") or {})),
+                "connected": data["oauth"]["authorized"],
+                "authorized": data["oauth"]["authorized"],
+                "live_tested": any(item["state"] == "LIVE_TESTED"
+                                   for item in data["states"]),
+                "missing": list(dict.fromkeys(data["missing"])),
+                "action": (
+                    "OpenCode is connected to the Composio MCP server; finish LinkedIn "
+                    "OAuth through /mcps or the Composio link. Verify with "
+                    "careerpilot linkedin status. Agent reads are handed over with "
+                    "careerpilot linkedin record-live-test."
+                    if not data["oauth"]["authorized"] else
+                    "Read-only LinkedIn reads are verified. Rows marked BLOCKED "
+                    "carry the exact tool error; job discovery needs the paid "
+                    "job_search credits (or your own RapidAPI account). Nothing is "
+                    "posted, messaged or applied automatically."),
+                "notes": (
+                    "Agent-assisted through OpenCode; backend reads use the Composio "
+                    "REST API with a read-only allow-list. No scraping, cookies, "
+                    "messaging or application automation."),
+                "apply": "candidate submits on LinkedIn (never automated)",
+                "messaging": (
+                    "read-only if a tool is authorized; sending is never used"
+                    if any(item["id"] == "recruiter_messaging"
+                           and item["state"] in {"AUTHORIZED", "LIVE_TESTED"}
+                           for item in data["states"]) else "not available"),
+                "capabilities": linkedin_mcp.connection_capabilities(data),
+                "linkedin": {
+                    "account": data["account"],
+                    "oauth": data["oauth"],
+                    "catalog": data["catalog"],
+                    "backend": data["backend"],
+                    "backend_detail": data["backend_detail"],
+                    "agent_assisted": data["agent_assisted"],
+                    "states": {item["id"]: item["state"] for item in data["states"]},
+                },
+            })
     return rows
+
+
+def _composio_row(db: Database) -> dict[str, Any]:
+    data = linkedin_mcp.status(db)
+    state = next(item for item in data["states"] if item["id"] == "composio_mcp")
+    connected = state["state"] in {"CONNECTED", "LIVE_TESTED"}
+    cfg = data["opencode"]
+    return {
+        "id": "composio",
+        "name": "Composio MCP",
+        "group": "service",
+        "method": "remote MCP server in the OpenCode configuration (OAuth in the browser)",
+        "discovery": "agent-assisted LinkedIn reads; the Python backend cannot call MCP",
+        "apply": "n/a",
+        "messaging": "read tools only",
+        "implemented": True,
+        "configured": bool(cfg.get("composio")),
+        "connected": connected,
+        "authorized": connected,
+        "live_tested": state["state"] == "LIVE_TESTED",
+        "state": state["state"],
+        "last_sync": (data["catalog"].get("recorded_at")
+                      if state["state"] == "LIVE_TESTED" else None),
+        "last_error": cfg.get("error"),
+        "missing": state["missing"],
+        "action": ("Authenticate the Composio server in OpenCode with /mcps, then authorize "
+                   "LinkedIn. Verify with opencode mcp list and careerpilot linkedin status."
+                   if not connected else
+                   "Composio is authenticated. LinkedIn reads stay agent-assisted; "
+                   "careerpilot linkedin status shows each verified capability."),
+        "notes": f"server: {(cfg.get('composio') or {}).get('name', 'not configured')}; "
+                 f"config: {cfg.get('path')}",
+        "capabilities": {
+            "server_declared": bool(cfg.get("composio")),
+            "authenticated": connected,
+            "linkedin_oauth": data["oauth"]["authorized"],
+            "agent_assisted": data["agent_assisted"],
+            "backend_mcp_calls": (bool((data.get("backend_detail") or {}).get("connected"))
+                                 and (data.get("backend_detail") or {}).get("auth") == "mcp"),
+            "backend_rest_calls": (bool((data.get("backend_detail") or {}).get("connected"))
+                                  and (data.get("backend_detail") or {}).get("auth") == "rest"),
+        },
+    }
 
 
 def _gmail_row(settings, db: Database) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -419,6 +526,7 @@ def build(settings, db: Database, *, probe_harness: bool = True) -> dict[str, An
     gmail_row, gmail_state = _gmail_row(settings, db)
     rows = _discovery_rows(settings, db, gmail_connected=bool(gmail_state.get("connected")))
     rows.append(gmail_row)
+    rows.append(_composio_row(db))
     rows.append(_harness_row(settings, probe=probe_harness))
     rows.append(_whatsapp_row())
     rows.append(_scheduler_row(settings, db))

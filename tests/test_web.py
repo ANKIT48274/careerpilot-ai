@@ -51,6 +51,16 @@ class TestAuth:
         assert home.status_code == 200
         assert "CareerPilot" in home.text
 
+    def test_automation_page_reports_whatsapp_state(self, client):
+        response = client.post("/login", data={
+            "username": "tester", "password": "a-long-test-password",
+        })
+        cookie = response.cookies.get(COOKIE_NAME)
+        page = client.get("/automation", cookies={COOKIE_NAME: cookie})
+        assert page.status_code == 200
+        assert "WhatsApp (Meta Cloud API)" in page.text
+        assert "No WhatsApp Web automation" in page.text
+
 
 class TestCSRF:
     def _session_cookie(self, settings) -> tuple[dict, str]:

@@ -60,7 +60,8 @@ ROLE_WORDS = (
     "information security", "infosec", "threat", "vulnerability", "malware",
     "forensic", "grc", "risk analyst", "security engineer", "security analyst",
     "security intern", "security consultant", "devsecops", "cloud security",
-    "ai security", "llm security", "it support", "system administrator",
+    "ai security", "llm security", "ethical hacker", "hacker",
+    "it support", "system administrator",
     "sysadmin", "network engineer", "network administrator", "helpdesk",
     "help desk", "infrastructure", "technical support", "security research",
 )
@@ -72,7 +73,7 @@ NOISE_LINES = {
     "show more", "job alert", "jobs similar to", "similar jobs",
     "you might also like", "actively hiring", "be an early applicant",
     "easy apply only", "promoted", "sponsored", "save", "saved", "share",
-    "indeed", "linkedin", "naukri",
+    "indeed", "linkedin", "naukri", "yes", "no", "maybe", "not now",
 }
 
 # Label lines that carry metadata rather than a company name.
@@ -131,10 +132,37 @@ COMPANY_LOCATION_RE = re.compile(
 EXPERIENCE_RE = re.compile(
     r"^\d+(?:\s*[-–]\s*\d+)?\s*(?:\+)?\s*(?:years?|yrs?)(?:\s+of\s+experience)?$", re.I)
 URL_ONLY_RE = re.compile(r"^https?://\S+$", re.I)
+# Glassdoor prints the posting's age as a bare token ("2d", "12h", "30d+").
+AGE_TOKEN_RE = re.compile(r"^(?:\d+\+?\s*[dhmw]|just posted|today|yesterday|new)$", re.I)
+# "3.8 ★" is the employer rating, never a title or a company.
+RATING_RE = re.compile(r"^\d(?:\.\d)?\s*★$")
+# Buttons the alert templates repeat under a card.
+CARD_ACTION_LINES = {"easy apply", "apply now", "quick apply", "apply", "view job", "save"}
 EMPLOYMENT_WORDS = (
     "internship", "intern", "full-time", "full time", "part-time", "part time",
     "contract", "apprenticeship", "trainee", "fresher",
 )
+
+# Portal card metadata: "Experience: 1-3 Yrs", "Salary: ₹3-5 Lacs PA",
+# "Posted: 2 days ago". Values are stored literally; nothing is inferred.
+LABEL_EXPERIENCE_RE = re.compile(
+    r"^(?:experience|exp\.?|years? of experience)\s*[:\-–]\s*(?P<value>.{1,60})$", re.I)
+LABEL_SALARY_RE = re.compile(
+    r"^(?:salary|ctc|compensation|package|stipend)\s*[:\-–]\s*(?P<value>.{1,80})$", re.I)
+LABEL_POSTED_RE = re.compile(
+    r"^(?:posted|posted on|updated|date)\s*[:\-–]\s*(?P<value>.{1,60})$", re.I)
+# Naukri prints a bare salary band such as "3-4 Lacs PA" or "50,000-1.25 Lacs PA"
+# with no "Salary:" label. Stored literally.
+PORTAL_SALARY_RE = re.compile(
+    r"^(?:₹|rs\.?\s*)?\d[\d,.]*\s*(?:-|–|to)\s*\d[\d,.]*\s*"
+    r"(?:lacs?|lakhs?|lpa|pa)\b", re.I)
+RELATIVE_RE = re.compile(
+    r"(?P<n>\d+)\s*(?P<unit>minute|hour|day|week|month)s?\s*ago", re.I)
+JOB_ID_QUERY_KEYS = ("jid", "jobid", "job_id", "jobref", "joblistingid")
+# Naukri puts the posting's own experience range in the URL slug, e.g.
+# ``...-0-to-7-years-281026033478``. Only the explicit "N-to-M years" form is
+# read; a bare "1-year-experience" can be part of the title instead.
+SLUG_EXPERIENCE_RE = re.compile(r"(?<!\d)(\d{1,2})-to-(\d{1,2})-years?(?!\w)", re.I)
 
 MAX_BLOCK_LINES = 8
 MAX_TEXT = 800
@@ -159,13 +187,24 @@ def portal_name(portal_id: str) -> str:
 def _is_job_link(url: str) -> bool:
     parts = urlsplit(url)
     path = (parts.path or "").lower()
+    query = (parts.query or "").lower()
+    portal = detect_portal(url)
+    # Glassdoor alert digests link every posting through the partner redirect,
+    # ``/partner/jobListing.htm?...&jobListingId=...``. The path alone carries
+    # no posting word, so the query parameter is the evidence.
+    if portal == "glassdoor":
+        return "/partner/joblisting" in path and "joblistingid=" in query
+    # Foundit wraps each posting in an opaque single-use login redirect,
+    # ``/rio/autoLogin/seeker/<token>``. It is a posting link, not a fetch
+    # target; the email itself supplies the facts.
+    if portal == "foundit":
+        return "/rio/autologin/seeker/" in path
     if not path or path == "/":
         return False
     if any(hint in path for hint in JOB_PATH_HINTS):
         return True
     # Indeed/LinkedIn email links are often opaque redirects with the posting id
     # in the query string.
-    query = (parts.query or "").lower()
     if any(key in query for key in ("jk=", "jobid=", "currentjobid=", "job_id=")):
         return True
     # Tracking redirects such as ``cts.indeed.com/v3/<base64 blob>`` carry the
@@ -174,6 +213,21 @@ def _is_job_link(url: str) -> bool:
         if len(segment) >= 24 and re.fullmatch(r"[a-z0-9_\-]{24,}", segment):
             return True
     return False
+
+
+def _posting_identity(url: str, portal: str) -> str:
+    """Naukri repeats a card with different tracking params; the path is the id."""
+    parts = urlsplit(url)
+    if portal == "naukri" and "/job-listings" in (parts.path or "").lower():
+        return f"{parts.scheme}://{parts.netloc}{parts.path}".lower()
+    if portal == "glassdoor":
+        # Same posting, different campaign parameters: ``jobListingId`` is the
+        # stable identity Glassdoor itself uses.
+        for pair in (parts.query or "").split("&"):
+            key, _, value = pair.partition("=")
+            if key.lower() == "joblistingid" and value.strip():
+                return f"glassdoor:{value.strip()}"
+    return url
 
 
 def _html_lines(text: str) -> str:
@@ -210,6 +264,12 @@ def _looks_like_title(line: str) -> bool:
     if len(line) < 3 or len(line) > 140:
         return False
     if low in NOISE_LINES or URL_ONLY_RE.match(line) or "@" in line or "http" in low:
+        return False
+    # "Job type: Internship" is a label, not a posting title.
+    if re.match(r"^[A-Za-z][A-Za-z ]{2,20}:", line):
+        return False
+    if low.startswith(("jobs matching", "job matching", "jobs for you", "your job alert",
+                       "job alert", "recommended for you", "new jobs", "jobs similar")):
         return False
     if DATE_RE.match(line) or EXPERIENCE_RE.match(line) or SALARY_RE.match(line):
         return False
@@ -335,6 +395,8 @@ def _split_company_location(line: str, known_locations: set[str]
         return None
     if not _looks_like_company(company):
         return None
+    if _looks_like_title(line) and not _looks_like_location(location, known_locations):
+        return None
     return company, location
 
 
@@ -363,8 +425,489 @@ def _block_around(lines: list[str], index: int) -> list[str]:
     return lines[start:end]
 
 
+def _relative_date(label: str) -> str | None:
+    """Turn a literal "2 days ago" label into a date. No label, no date."""
+    from datetime import date, timedelta
+
+    low = " ".join((label or "").split()).lower()
+    if not low:
+        return None
+    if low in {"today", "just posted"}:
+        return date.today().isoformat()
+    if low == "yesterday":
+        return (date.today() - timedelta(days=1)).isoformat()
+    match = RELATIVE_RE.search(low)
+    if not match:
+        return None
+    amount = int(match.group("n"))
+    unit = match.group("unit").lower()
+    days = {"minute": 0, "hour": 0, "day": amount, "week": 7 * amount,
+            "month": 30 * amount}[unit]
+    return (date.today() - timedelta(days=days)).isoformat()
+
+
+def _job_ref(url: str) -> str | None:
+    """Portal job identifier from the URL, when one is present."""
+    parts = urlsplit(url)
+    for pair in (parts.query or "").split("&"):
+        if "=" not in pair:
+            continue
+        key, _, value = pair.partition("=")
+        if key.lower() in JOB_ID_QUERY_KEYS and value.strip():
+            return value.strip()
+    tail = (parts.path or "").rstrip("/").rsplit("/", 1)[-1]
+    match = re.search(r"(\d{5,})$", tail)
+    return match.group(1) if match else None
+
+
+def _portal_metadata(lines: list[str]) -> dict[str, Any]:
+    """Read the literal metadata lines a portal card publishes."""
+    meta: dict[str, Any] = {
+        "experience_text": None,
+        "salary_text": None,
+        "posted_label": None,
+        "published_date": None,
+    }
+    for line in lines:
+        if not meta["experience_text"]:
+            match = LABEL_EXPERIENCE_RE.match(line)
+            if match and re.search(r"\d|fresher", match.group("value"), re.I):
+                meta["experience_text"] = match.group("value").strip()
+        if not meta["salary_text"]:
+            match = LABEL_SALARY_RE.match(line)
+            if match:
+                meta["salary_text"] = match.group("value").strip()
+            elif PORTAL_SALARY_RE.match(line):
+                meta["salary_text"] = line.strip()
+        if not meta["posted_label"]:
+            match = LABEL_POSTED_RE.match(line)
+            if match:
+                meta["posted_label"] = match.group("value").strip()
+                meta["published_date"] = _relative_date(meta["posted_label"])
+    return meta
+
+
+def _strip_ellipsis(line: str) -> str:
+    """Portals truncate long values as "Navi Mumb..."; keep the visible text."""
+    return re.sub(r"\s*(?:\.{2,}|…)\s*$", "", line).strip()
+
+
+def _naukri_title(lines: list[str], index: int) -> tuple[str | None, int]:
+    """Find the title a Naukri card shows for the posting at ``index``.
+
+    Two shapes exist: the title sits on the line above the link (current
+    template) or shares the line (``SOC Analyst L1 - <url>``). A scored title in
+    the preceding lines is preferred, because older templates list the company
+    and location between the title and the link.
+    """
+    current = lines[index]
+    position = current.find("http")
+    if position > 0:
+        prefix = current[:position].strip(" -\u2013\u2014|\u00b7:\\t")
+        if prefix and _title_score(prefix) > 0:
+            return prefix, index
+
+    best: str | None = None
+    best_at = index
+    best_score = 0
+    for offset in range(max(0, index - MAX_BLOCK_LINES), index):
+        score = _title_score(lines[offset])
+        if score > 0 and score >= best_score:
+            best, best_at, best_score = lines[offset], offset, score
+    if best is not None:
+        return best, best_at
+
+    for offset in range(index - 1, max(-1, index - MAX_BLOCK_LINES) - 1, -1):
+        line = lines[offset]
+        if not line or URL_ONLY_RE.match(line) or re.fullmatch(r"\d+(?:\.\d+)?", line):
+            continue
+        low = line.lower()
+        if low in SECTION_LABELS or low in NOISE_LINES:
+            continue
+        if low.startswith(("jobs matching", "job alert", "your job alert",
+                           "job recommendations", "recommended for you", "new jobs")):
+            continue
+        if DATE_RE.match(line) or SALARY_RE.match(line) or len(line) > 160:
+            continue
+        return line, offset
+    return None, index
+
+
+def _naukri_below_facts(forward: list[str], title: str | None, known_locations: set[str]
+                        ) -> tuple[str | None, str | None]:
+    """Company and location shown *after* the link in the current template."""
+    def _value(line: str) -> str:
+        return _strip_ellipsis(line)
+
+    def _filler(line: str) -> bool:
+        value = _value(line)
+        return (not value or bool(URL_ONLY_RE.match(line))
+                or bool(re.fullmatch(r"\d+(?:\.\d+)?", value)))
+
+    company = None
+    for line in forward:
+        if _filler(line):
+            continue
+        value = _value(line)
+        split = _split_company_location(value, known_locations)
+        if split is not None:
+            return split
+        acronym = bool(re.fullmatch(r"[A-Z][A-Z&.\-]{1,5}", value))
+        is_place = _looks_like_location(value, known_locations)
+        # "Bonsai India" is a company whose name contains a country; a bare
+        # "Hyderabad" or "Mumbai, Pune" in the same slot is the location.
+        multiword = len(value.split()) > 1 and "," not in value
+        if value != title and (acronym or (_looks_like_company(value)
+                                           and (multiword or not is_place))):
+            company = value
+            break
+    if company is None:
+        return None, None
+
+    seen_company = False
+    for line in forward:
+        if _filler(line):
+            continue
+        value = _value(line)
+        if not seen_company:
+            if value == company:
+                seen_company = True
+            continue
+        if value in {company, title}:
+            continue
+        if _looks_like_location(value, known_locations) or _looks_like_place(value, known_locations):
+            return company, value
+    return company, None
+
+
+def _naukri_above_facts(lines: list[str], index: int, title: str | None,
+                        known_locations: set[str]) -> tuple[str | None, str | None]:
+    """Company and location shown *before* the link in older templates."""
+    company = None
+    location = None
+    for candidate in lines[max(0, index - MAX_BLOCK_LINES):index]:
+        if title and candidate == title:
+            continue
+        if company is None and location is None:
+            split = _split_company_location(candidate, known_locations)
+            if split is not None:
+                company, location = split
+                continue
+        if company is None and _title_score(candidate) < 3 \
+                and not _looks_like_location(candidate, known_locations) \
+                and _looks_like_company(candidate):
+            company = candidate
+            continue
+        if location is None and company is not None \
+                and _looks_like_location(candidate, known_locations) \
+                and not _looks_like_title(candidate) and candidate != company:
+            location = candidate
+        if company is not None and location is not None:
+            break
+    return company, location
+
+
+def _naukri_fields(lines: list[str], index: int, known_locations: set[str]
+                   ) -> tuple[str | None, str | None, str | None, list[str]]:
+    """Title, company, location and excerpt lines for one Naukri card.
+
+    Real alerts use ``title / link / company / rating / location / link``; older
+    templates put the title, company and location all above the link. The layout
+    is chosen by where the card actually shows the facts, never guessed.
+    """
+    title, title_at = _naukri_title(lines, index)
+
+    forward: list[str] = []
+    for offset in range(index + 1, min(len(lines), index + 1 + MAX_BLOCK_LINES)):
+        line = lines[offset]
+        if detect_portal(line) is not None:
+            break  # the repeated posting link (or the next card's link) closes it
+        if _title_score(line) >= 3:
+            break  # a new title means the next card has started
+        if offset + 1 < len(lines) and detect_portal(lines[offset + 1]) is not None \
+                and _title_score(line) > 0:
+            break  # this line is the next card's title
+        forward.append(line)
+
+    company, location = _naukri_below_facts(forward, title, known_locations)
+    if company is None:
+        company, location = _naukri_above_facts(lines, index, title, known_locations)
+
+    block = lines[min(title_at, index):index + 1 + len(forward)]
+    return title, company, location, block
+
+
+def _slug_experience(url: str) -> str | None:
+    """The experience range Naukri publishes inside the posting URL."""
+    match = SLUG_EXPERIENCE_RE.search(urlsplit(url).path or "")
+    if not match:
+        return None
+    return f"{match.group(1)} to {match.group(2)} years"
+
+
+def _naukri_listing(lines: list[str], index: int, url: str,
+                    known_locations: set[str]) -> dict[str, Any]:
+    """Build a listing from a fixed-schema Naukri card."""
+    title, company, location, block = _naukri_fields(lines, index, known_locations)
+    # Tracking links and star ratings are noise inside a description excerpt.
+    block_text = "\n".join(
+        line for line in block
+        if not URL_ONLY_RE.match(line) and not re.fullmatch(r"\d+(?:\.\d+)?", line)
+    )
+    meta = _portal_metadata(block)
+    if not meta["experience_text"]:
+        meta["experience_text"] = _slug_experience(url)
+    if title and company and location:
+        confidence = "high"
+    elif title and company:
+        confidence = "medium"
+    else:
+        confidence = "low"
+    return {
+        "portal": "naukri",
+        "url": url,
+        "title": title,
+        "company": company,
+        "location": location,
+        "employment_type": _employment_type(block_text),
+        "text": block_text[:MAX_TEXT],
+        "confidence": confidence,
+        "reason": "" if confidence == "high" else
+                  "title, company or location missing from the alert text",
+        **meta,
+        "job_ref": _job_ref(url),
+    }
+
+
+def _card_title_ok(value: str | None) -> bool:
+    """A card title is any real line, not a button, price, age or rating."""
+    if not value:
+        return False
+    text = value.strip()
+    if not 2 <= len(text) <= 200:
+        return False
+    low = text.lower()
+    if URL_ONLY_RE.match(text) or "http" in low or "@" in text:
+        return False
+    if RATING_RE.match(text) or AGE_TOKEN_RE.match(text):
+        return False
+    if low in NOISE_LINES or low in CARD_ACTION_LINES:
+        return False
+    return bool(re.search(r"[A-Za-z]{2}", text))
+
+
+def _glassdoor_salary(line: str) -> bool:
+    low = line.lower()
+    return ("(glassdoor est.)" in low or "(employer est.)" in low
+            or bool(re.match(r"^(?:₹|rs\.?|inr|\$)", low)))
+
+
+def _glassdoor_date(age: str) -> str | None:
+    """Convert a Glassdoor age token ("2d", "12h", "30d+") into a date."""
+    from datetime import date, timedelta
+
+    low = (age or "").strip().lower()
+    match = re.match(r"^(\d+)\+?\s*([dhwm])$", low)
+    if not match:
+        return _relative_date(low)
+    amount = int(match.group(1))
+    days = {"h": 0, "d": amount, "w": 7 * amount, "m": 30 * amount}[match.group(2)]
+    return (date.today() - timedelta(days=days)).isoformat()
+
+
+def _glassdoor_block(lines: list[str], index: int) -> list[str]:
+    """The card lines the digest prints between the previous link and this one."""
+    block: list[str] = []
+    position = index - 1
+    while position >= 0 and len(block) < 12:
+        line = lines[position]
+        if URL_ONLY_RE.match(line) or "http" in line.lower():
+            break
+        if detect_portal(line) is not None:
+            break
+        block.append(line)
+        position -= 1
+    block.reverse()
+    return block
+
+
+def _glassdoor_listing(lines: list[str], index: int, url: str,
+                       known_locations: set[str]) -> dict[str, Any] | None:
+    """Parse one Glassdoor card.
+
+    The observed layout is a fixed schema, printed bottom-up per card::
+
+        Company            Company
+        3.8 ★              (rating, optional)
+        Title              Title
+        Noida              Location
+        ₹5L - ₹9L (...)    (salary, optional)
+        Easy Apply         (button, optional)
+        2d                 (age)
+        <jobListing link>
+
+    Reading the schema backwards from the age line is exact, so no keyword
+    guessing is needed and a non-security title ("Payroll Specialist") is still
+    read correctly. Nothing beyond the literal lines is inferred.
+    """
+    block = _glassdoor_block(lines, index)
+    if not block:
+        return None
+    # The age token is the last line of the card. Ignore a trailing button if
+    # the template places it below the age.
+    while block and block[-1].lower() in CARD_ACTION_LINES:
+        block.pop()
+    if not block or not AGE_TOKEN_RE.match(block[-1]):
+        return None
+    age = block[-1]
+    position = len(block) - 2
+
+    def _skip_buttons(at: int) -> int:
+        while at >= 0 and block[at].lower() in CARD_ACTION_LINES:
+            at -= 1
+        return at
+
+    position = _skip_buttons(position)
+    salary: str | None = None
+    if position >= 0 and _glassdoor_salary(block[position]):
+        salary = block[position]
+        position = _skip_buttons(position - 1)
+    location = block[position] if position >= 0 else None
+    position -= 1
+    title = block[position] if position >= 0 else None
+    position -= 1
+    if position >= 0 and RATING_RE.match(block[position]):
+        position -= 1
+    company = block[position] if position >= 0 else None
+
+    if not _card_title_ok(title):
+        title = None
+    if company and not _looks_like_company(company):
+        company = None
+    if location and not (_looks_like_place(location, known_locations)
+                         or location.lower() in {"remote", "hybrid"}):
+        location = None
+    if not title:
+        return None
+
+    card_text = "\n".join(block)
+    if title and company and location:
+        confidence = "high"
+    elif title and company:
+        confidence = "medium"
+    else:
+        confidence = "low"
+    published = _glassdoor_date(age)
+    meta = _portal_metadata(block)
+    return {
+        "portal": "glassdoor",
+        "url": url,
+        "title": title,
+        "company": company,
+        "location": location,
+        "employment_type": _employment_type(card_text),
+        "text": card_text[:MAX_TEXT],
+        "confidence": confidence,
+        "reason": "" if confidence == "high" else
+                  "title, company or location missing from the alert text",
+        "experience_text": meta["experience_text"],
+        "salary_text": salary or meta["salary_text"],
+        "posted_label": age,
+        "published_date": published or meta["published_date"],
+        "job_ref": _job_ref(url),
+    }
+
+
+def _foundit_listing(lines: list[str], index: int, url: str,
+                     known_locations: set[str]) -> dict[str, Any] | None:
+    """Parse one Foundit card.
+
+    The observed digest layout is::
+
+        Title
+        <posting link>
+        Company
+        Location
+        Apply now / Quick Apply
+        <posting link again>
+
+    The title sits directly above its link. Foundit reuses the same opaque
+    login redirect for every card in one digest, so the URL is not a posting
+    identity; the title/company pair is (see ``parse_listings``).
+    """
+    if index == 0:
+        return None
+    title = lines[index - 1].strip()
+    if not _card_title_ok(title):
+        return None
+    if title.lower().startswith(("view all", "top jobs", "how is", "get the app",
+                                 "hi ", "mailer", "update now", "update your",
+                                 "keep it", "report fraud", "unsubscribe")):
+        return None
+
+    facts: list[str] = []
+    saw_action = False
+    position = index + 1
+    while position < len(lines) and len(facts) < 3:
+        line = lines[position].strip()
+        if URL_ONLY_RE.match(line) or "http" in line.lower():
+            break
+        if line.lower() in CARD_ACTION_LINES:
+            saw_action = True
+            break
+        if detect_portal(line) is not None:
+            break
+        facts.append(line)
+        position += 1
+    # Every observed Foundit card ends its facts with an apply button. Without
+    # it this is page furniture (the footer has a title/link/company shape
+    # too), so the card is not imported rather than guessed.
+    if not saw_action:
+        return None
+
+    company = facts[0] if facts else None
+    location = None
+    if company and not (_looks_like_company(company)
+                        or re.fullmatch(r"[a-z0-9&.'()\- ]{2,80}", company.lower())):
+        company = None
+    if len(facts) > 1 and _looks_like_place(facts[1], known_locations):
+        location = facts[1]
+
+    card_text = "\n".join([title, *facts])
+    if title and company and location:
+        confidence = "high"
+    elif title and company:
+        confidence = "medium"
+    else:
+        confidence = "low"
+    return {
+        "portal": "foundit",
+        "url": url,
+        "title": title,
+        "company": company,
+        "location": location,
+        "employment_type": _employment_type(card_text),
+        "text": card_text[:MAX_TEXT],
+        "confidence": confidence,
+        "reason": "" if confidence == "high" else
+                  "title, company or location missing from the alert text",
+        "experience_text": None,
+        "salary_text": None,
+        "posted_label": None,
+        "published_date": None,
+        "job_ref": _job_ref(url),
+    }
+
+
 def _extract_listing(lines: list[str], index: int, url: str, portal: str,
                      known_locations: set[str]) -> dict[str, Any] | None:
+    if portal == "naukri":
+        return _naukri_listing(lines, index, url, known_locations)
+    if portal == "glassdoor":
+        return _glassdoor_listing(lines, index, url, known_locations)
+    if portal == "foundit":
+        return _foundit_listing(lines, index, url, known_locations)
+
     block = _block_around(lines, index)
     before = lines[max(0, index - MAX_BLOCK_LINES):index]
 
@@ -438,6 +981,8 @@ def _extract_listing(lines: list[str], index: int, url: str, portal: str,
 
     block_text = "\n".join(block)
     employment = _employment_type(block_text)
+    meta = _portal_metadata(block)
+    job_ref = _job_ref(url)
 
     no_title = not title or not company
     if not title or not company:
@@ -451,6 +996,8 @@ def _extract_listing(lines: list[str], index: int, url: str, portal: str,
             "text": block_text[:MAX_TEXT],
             "confidence": "low",
             "reason": "title or company missing from the alert text" if no_title else "",
+            **meta,
+            "job_ref": job_ref,
         }
 
     confidence = "high" if location else "medium"
@@ -464,6 +1011,8 @@ def _extract_listing(lines: list[str], index: int, url: str, portal: str,
         "text": block_text[:MAX_TEXT],
         "confidence": confidence,
         "reason": "",
+        **meta,
+        "job_ref": job_ref,
     }
 
 
@@ -491,7 +1040,10 @@ def parse_listings(text: str, *, known_locations: Iterable[str] | None = None
                 continue
             # Redirect links for different postings often share a path
             # (``indeed.com/rc/clk``), so the whole URL is the identity.
-            if url in seen:
+            # Foundit is the exception: one opaque login redirect is reused for
+            # every card in a digest, so its URL identifies nothing.
+            url_key = None if portal == "foundit" else _posting_identity(url, portal)
+            if url_key is not None and url_key in seen:
                 continue
             listing = _extract_listing(lines, index, url, portal, locations)
             if listing is None:
@@ -506,7 +1058,8 @@ def parse_listings(text: str, *, known_locations: Iterable[str] | None = None
                 )
             if identity in seen:
                 continue
-            seen.add(url)
+            if url_key is not None:
+                seen.add(url_key)
             seen.add(identity)
             listings.append(listing)
     return listings
@@ -528,10 +1081,20 @@ def listing_to_discovered(listing: dict[str, Any], *, subject: str = "",
         return None
     portal = listing["portal"]
     source_name = portal_name(portal)
+    excerpt = listing.get("text") or ""
+    metadata_lines = [
+        f"{label}: {value}" for label, value in (
+            ("Experience", listing.get("experience_text")),
+            ("Salary", listing.get("salary_text")),
+            ("Posted", listing.get("posted_label")),
+        ) if value
+    ]
     description = (
         f"Imported from a {source_name} job-alert email. This is a partial "
         f"listing; open the original posting to confirm the full description "
-        f"before applying.\n\nAlert excerpt:\n{listing.get('text') or ''}"
+        f"before applying.\n\n"
+        + ("\n".join(metadata_lines) + "\n\n" if metadata_lines else "")
+        + f"Alert excerpt:\n{excerpt}"
     )
     return DiscoveredJob(
         source_platform=portal,
@@ -543,11 +1106,17 @@ def listing_to_discovered(listing: dict[str, Any], *, subject: str = "",
         location=sanitize_text(listing.get("location") or "", 240),
         employment_type=listing.get("employment_type") or "",
         description=description,
+        published_date=listing.get("published_date"),
+        source_job_ref=listing.get("job_ref"),
+        salary_text=listing.get("salary_text") or "",
         extra={
             "alert_subject": subject[:200],
             "alert_sender": sender[:200],
             "alert_confidence": listing.get("confidence"),
             "source_portal": portal,
             "portal_requires_login": True,
+            "experience_text": listing.get("experience_text"),
+            "posted_label": listing.get("posted_label"),
+            "published_date": listing.get("published_date"),
         },
     )

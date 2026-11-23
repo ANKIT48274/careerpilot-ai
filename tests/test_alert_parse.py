@@ -308,3 +308,186 @@ class TestConservativeImportRule:
         for listing in alert_parse.parse_listings(text, known_locations=LOCATIONS):
             if listing["location"] and "·" in listing["location"]:
                 assert alert_parse.listing_to_discovered(listing) is None
+
+
+# Glassdoor job-alert layout observed in a connected mailbox (2026-11-18).
+# Companies and postings are replaced with placeholders; the field order, the
+# partner redirect shape and the optional elements are the real template.
+GLASSDOOR_DIGEST = """\
+American Express is hiring
+Job alert: Information Security Analyst
+Your job listings for 17 November 2026
+Information Security Analyst
+Noida
+Acme Corp
+3.8 ★
+Cyber Defence Consultant | Incident Response | Delhi
+Noida
+₹5L - ₹9L (Glassdoor Est.)
+2d
+https://www.glassdoor.co.in/partner/jobListing.htm?pos=101&ao=1&jobListingId=1010326827580&utm_content=ja-jobpos1-age2d-1010326827580
+
+Beta Systems
+4.5 ★
+Specialist - Information Security
+India
+Easy Apply
+4d
+https://www.glassdoor.co.in/partner/jobListing.htm?pos=102&jobListingId=1010326225093&utm_content=ja-jobpos2
+
+Gamma Group
+Payroll Specialist
+Noida
+₹20K - ₹45K (Employer Est.)
+Easy Apply
+3d
+https://www.glassdoor.co.in/partner/jobListing.htm?pos=103&jobListingId=1010326444039&utm_content=ja-jobpos3
+
+See more jobs
+https://www.glassdoor.co.in/Job/noida-information-security-analyst-jobs-SRCH_IL.0,5.htm?ja=435912886
+Unsubscribe
+https://www.glassdoor.co.in/profile/unsubscribeEmail.htm?key=abc
+"""
+
+# Foundit digest layout observed in a connected mailbox (2026-11-18). Every
+# card in one digest shares a single opaque login redirect, as the real one does.
+FOUNDIT_DIGEST = """\
+Mailer
+10 new jobs from nimbleq
+, Zensar Technologies
+and more
+https://www.foundit.in/
+Top jobs matching your profile🔥
+Hi CANDIDATE, we’ve curated job opportunities where you’d be a top applicant.
+View all Jobs →
+https://www.foundit.in/rio/autoLogin/seeker/TOKENSHAREDBLOB
+
+Research Intern AI & Educational Technology
+https://www.foundit.in/rio/autoLogin/seeker/TOKENSHAREDBLOB
+Nimble Systems
+India
+Quick Apply
+https://www.foundit.in/rio/autoLogin/seeker/TOKENSHAREDBLOB
+
+Cyber Security Analyst
+https://www.foundit.in/rio/autoLogin/seeker/TOKENSHAREDBLOB
+Acme Technologies
+Hyderabad
+Apply now
+https://www.foundit.in/rio/autoLogin/seeker/TOKENSHAREDBLOB
+
+How is the search relevance?
+https://www.foundit.in/rio/autoLogin/seeker/TOKENSHAREDBLOB
+https://www.foundit.in/rio/autoLogin/seeker/TOKENSHAREDBLOB
+Update Now
+https://www.foundit.in/rio/autoLogin/seeker/TOKENSHAREDBLOB
+Team
+foundit
+You have received this mail because your e-mail address is registered with
+https://www.foundit.in
+"""
+
+
+class TestGlassdoorLayout:
+    def test_each_card_is_parsed_from_the_fixed_schema(self):
+        listings = alert_parse.parse_listings(GLASSDOOR_DIGEST, known_locations=LOCATIONS)
+        assert [item["confidence"] for item in listings] == ["high", "high", "high"]
+        titles = [item["title"] for item in listings]
+        assert titles == [
+            "Cyber Defence Consultant | Incident Response | Delhi",
+            "Specialist - Information Security",
+            "Payroll Specialist",
+        ]
+
+    def test_company_location_salary_and_date_are_read(self):
+        first = alert_parse.parse_listings(GLASSDOOR_DIGEST, known_locations=LOCATIONS)[0]
+        assert first["company"] == "Acme Corp"
+        assert first["location"] == "Noida"
+        assert first["salary_text"] == "₹5L - ₹9L (Glassdoor Est.)"
+        assert first["posted_label"] == "2d"
+        assert first["published_date"] is not None
+        assert first["job_ref"] == "1010326827580"
+
+    def test_card_without_a_rating_line_still_parses(self):
+        third = alert_parse.parse_listings(GLASSDOOR_DIGEST, known_locations=LOCATIONS)[2]
+        assert third["company"] == "Gamma Group"
+        assert third["location"] == "Noida"
+
+    def test_only_the_partner_posting_link_is_a_job_link(self):
+        urls = {item["url"] for item in
+                alert_parse.parse_listings(GLASSDOOR_DIGEST, known_locations=LOCATIONS)}
+        assert len(urls) == 3
+        assert all("jobListingId=" in url for url in urls)
+        assert not any("SRCH_" in url or "unsubscribeEmail" in url for url in urls)
+
+    def test_tracking_parameters_do_not_create_duplicates(self):
+        text = GLASSDOOR_DIGEST + "\n" + GLASSDOOR_DIGEST.replace(
+            "utm_content=ja-jobpos1-age2d-1010326827580", "utm_content=other")
+        listings = alert_parse.parse_listings(text, known_locations=LOCATIONS)
+        assert len(listings) == 3
+
+    def test_link_without_a_posting_id_is_not_a_job(self):
+        text = ("SOC Analyst\nAcme Corp\nNoida\n"
+                "https://www.glassdoor.co.in/partner/jobListing.htm?pos=1&ao=2\n")
+        assert alert_parse.parse_listings(text, known_locations=LOCATIONS) == []
+
+    def test_missing_company_stays_a_manual_action(self):
+        text = ("SOC Analyst\nNoida\n₹4L - ₹5L (Glassdoor Est.)\n2d\n"
+                "https://www.glassdoor.co.in/partner/jobListing.htm?jobListingId=9\n")
+        listings = alert_parse.parse_listings(text, known_locations=LOCATIONS)
+        assert listings and listings[0]["confidence"] != "high"
+        assert alert_parse.listing_to_discovered(listings[0]) is None
+
+
+class TestFounditLayout:
+    def test_cards_sharing_one_opaque_link_are_still_separate(self):
+        listings = alert_parse.parse_listings(FOUNDIT_DIGEST, known_locations=LOCATIONS)
+        assert [item["title"] for item in listings] == [
+            "Research Intern AI & Educational Technology",
+            "Cyber Security Analyst",
+        ]
+        assert all(item["url"].endswith("TOKENSHAREDBLOB") for item in listings)
+
+    def test_company_and_location_are_read_from_the_card(self):
+        first = alert_parse.parse_listings(FOUNDIT_DIGEST, known_locations=LOCATIONS)[0]
+        assert first["company"] == "Nimble Systems"
+        assert first["location"] == "India"
+        assert first["confidence"] == "high"
+
+    def test_footer_and_feedback_rows_are_not_postings(self):
+        companies = {item["company"] for item in
+                     alert_parse.parse_listings(FOUNDIT_DIGEST, known_locations=LOCATIONS)}
+        assert companies == {"Nimble Systems", "Acme Technologies"}
+
+    def test_card_without_a_location_is_not_importable(self):
+        text = ("Cyber Security Analyst\n"
+                "https://www.foundit.in/rio/autoLogin/seeker/TOKEN\n"
+                "Acme Technologies\nApply now\n"
+                "https://www.foundit.in/rio/autoLogin/seeker/TOKEN\n")
+        listings = alert_parse.parse_listings(text, known_locations=LOCATIONS)
+        assert listings[0]["confidence"] == "medium"
+        assert alert_parse.listing_to_discovered(listings[0]) is None
+
+    def test_conversion_marks_the_excerpt_as_partial(self):
+        listings = alert_parse.parse_listings(FOUNDIT_DIGEST, known_locations=LOCATIONS)
+        job = alert_parse.listing_to_discovered(listings[0], subject="10 new jobs",
+                                                sender="Vanya from foundit")
+        assert job is not None
+        assert job.source_platform == "foundit"
+        assert "partial listing" in job.description
+        assert job.extra["alert_confidence"] == "high"
+
+
+class TestNonJobMail:
+    def test_malformed_body_yields_nothing(self):
+        assert alert_parse.parse_listings("<html><body><p>", known_locations=LOCATIONS) == []
+        assert alert_parse.parse_listings("", known_locations=LOCATIONS) == []
+
+    def test_newsletter_without_job_links_yields_nothing(self):
+        text = (
+            "Weekly career newsletter\n"
+            "5 tips to improve your CV\n"
+            "Read more: https://www.glassdoor.co.in/blog/cv-tips\n"
+            "https://www.foundit.in/\n"
+        )
+        assert alert_parse.parse_listings(text, known_locations=LOCATIONS) == []

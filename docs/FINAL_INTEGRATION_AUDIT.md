@@ -48,7 +48,9 @@ scope and bumps the version to **2.0.0**.
 | RSS/Atom alert feeds | yes | yes | feed URLs |
 | Manual job import | yes | yes | job URLs |
 | LinkedIn hiring-post import | yes | yes | post URLs or alert email |
-| LinkedIn job discovery | no API used | — | official partner access (not available to individuals) |
+| LinkedIn identity/profile read (Composio MCP) | yes | live: `WHO_AM_I`, `GET_MY_INFO` | — |
+| LinkedIn post read (Composio MCP) | yes | `403` on 3 real public posts | LinkedIn partner access (not available to individuals) |
+| LinkedIn job discovery (paid `job_search` toolkit) | catalogued, not funded | attempted, wallet out of credits | Composio credits or own RapidAPI account |
 | Naukri discovery | no API used | — | Naukri alert email |
 | Indeed discovery | no API used | — | Indeed alert email |
 | Gmail read (alerts, replies) | yes | offline tests only | OAuth client JSON + consent |

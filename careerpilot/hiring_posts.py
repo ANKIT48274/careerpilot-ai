@@ -10,6 +10,7 @@ Nothing here guesses. A field that cannot be read from the text stays ``None``.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -232,15 +233,17 @@ def parse_post(text: str, *, settings, source_url: str | None = None) -> HiringP
 
 
 def record_post(db: Database, settings, post: HiringPost, *,
-                actor: str = "candidate") -> dict[str, Any]:
+                actor: str = "candidate",
+                source_platform: str = "hiring_post") -> dict[str, Any]:
     """Store a parsed post as a job and record its published apply route."""
     if not post.title or not post.company:
         raise ValueError(
             "A hiring post needs a job title and a company before it can be recorded; "
             "missing facts are not guessed.")
-    url = post.source_url or f"manual://hiring-post/{abs(hash(post.text)) % 10**10}"
+    digest = hashlib.sha256(post.text.encode("utf-8")).hexdigest()[:16]
+    url = post.source_url or f"manual://{source_platform}/{digest}"
     raw = DiscoveredJob(
-        source_platform="hiring_post",
+        source_platform=source_platform,
         source_url=url,
         official_url=post.source_url,
         application_url=post.source_url,
@@ -251,7 +254,7 @@ def record_post(db: Database, settings, post: HiringPost, *,
         employment_type=post.employment_type,
     )
     normalized = normalize_job(raw, preferences=candidate_preferences(db),
-                              source_platform="hiring_post")
+                              source_platform=source_platform)
     normalized.company_id = ensure_company(db, normalized.company_name)
     outcome = store_job(db, normalized)
     scan = None

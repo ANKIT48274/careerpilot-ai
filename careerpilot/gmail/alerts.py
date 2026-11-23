@@ -35,7 +35,9 @@ DEFAULT_QUERY = (
 
 URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+")
 SNIPPET_LIMIT = 500
-MAX_IMPORTS = 5
+# Safety budget per message, not per run: a digest can legitimately carry ten
+# postings, and a run-wide cap silently deferred the rest of every digest.
+MAX_IMPORTS = 25
 
 
 def _headers(message: dict[str, Any]) -> dict[str, str]:
@@ -128,6 +130,9 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
             structured_urls = {item["url"] for item in portal_listings
                                if item["confidence"] == "high"}
             checked += 1
+            # Budget is per message. Duplicates do not consume it, so a digest
+            # seen again on a later run never starves the postings behind it.
+            stored_here = 0
 
             if not db.one("SELECT 1 FROM gmail_message WHERE message_id = ?", (message_id,)):
                 new_messages += 1
@@ -145,7 +150,7 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
             for url in links:
                 kind = classify_link(url, getattr(settings, "sources", {}) or {})
                 if kind in {"greenhouse", "lever", "ashby"}:
-                    if dry_run or len(imported) >= max_imports:
+                    if dry_run or stored_here >= max_imports:
                         deferred.append({"url": url, "kind": kind, "reason": "dry run" if dry_run
                                          else "import cap reached"})
                         continue
@@ -161,6 +166,8 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
                         save_requirements(db, outcome["job_id"],
                                           extract_requirements(normalized.description,
                                                                normalized.title))
+                        if outcome["action"] != "duplicate":
+                            stored_here += 1
                         route = None
                         if "@" in (normalized.description or ""):
                             # Published application addresses are recorded at
@@ -188,7 +195,7 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
                         "reason": listing.get("reason") or "title, company or location not identifiable",
                     })
                     continue
-                if dry_run or len(imported) + len(parsed) >= max_imports:
+                if dry_run or stored_here >= max_imports:
                     deferred.append({
                         "url": listing["url"], "kind": listing["portal"],
                         "reason": "dry run" if dry_run else "import cap reached",
@@ -202,6 +209,8 @@ def sync_alerts(db: Database, settings, *, client: Any | None = None,
                 outcome = store_job(db, normalized)
                 save_requirements(db, outcome["job_id"],
                                   extract_requirements(normalized.description, normalized.title))
+                if outcome["action"] != "duplicate":
+                    stored_here += 1
                 parsed.append({
                     "job_id": outcome["job_id"], "action": outcome["action"],
                     "portal": listing["portal"], "url": listing["url"],

@@ -96,3 +96,33 @@ dashboard and email reports work without WhatsApp.
 - Message templates: https://developers.facebook.com/docs/whatsapp/business-management-api/message-templates
 - Business policy: https://business.whatsapp.com/policy
 - Meta app dashboard: https://developers.facebook.com/apps/
+
+## Remaining setup checklist (checked 2026-11-18)
+
+Nothing below can be created from this machine: every item requires your Meta
+account, business verification or an approved template. The dashboard
+(`/automation`) and `careerpilot notify whatsapp status` report the same state.
+
+- [ ] Create a Meta developer app — https://developers.facebook.com/apps/
+- [ ] Add the **WhatsApp** product to the app
+- [ ] Link a Meta Business account and a WhatsApp Business Account (WABA)
+- [ ] Register / verify a sender phone number
+      — https://developers.facebook.com/docs/whatsapp/cloud-api/phone-numbers
+- [ ] Create a permanent System User access token
+      — https://developers.facebook.com/docs/whatsapp/business-management-api/get-started
+- [ ] Record the numeric **Phone Number ID** (not the phone number itself)
+- [ ] Create and get approval for a **daily digest** template
+- [ ] Create and get approval for a **single-job alert** template
+- [ ] Record the **recipient** number in E.164 form (for example `919800000000`)
+      and confirm that the recipient has opted in
+- [ ] Set the `CAREERPILOT_WHATSAPP_*` variables in `~/careerpilot-ai/.env`
+      (leave the token and phone ID out of Git)
+- [ ] Run `careerpilot notify whatsapp status` and confirm
+      `ready_to_send: true`
+- [ ] Run one controlled live test with
+      `careerpilot notify whatsapp send --kind alert --confirm SEND`
+- [ ] Only after that live test may the connection be reported as connected
+
+Local validation added with this pass rejects non-numeric phone IDs, malformed
+E.164 recipients and malformed template languages **before** any network call.
+It does not and cannot verify Meta-side ownership, template approval or opt-in.

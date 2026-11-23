@@ -224,6 +224,39 @@ class TestIngestion:
         assert "naukri" in alerts.DEFAULT_QUERY
         assert "subject:" in alerts.DEFAULT_QUERY
 
+    def test_a_digest_is_not_capped_to_five_jobs(self, connected, settings):
+        body = "Indeed Job Alert\n10 new jobs\n\n" + "\n\n".join(
+            f"Penetration Tester {n}\nAcme Innovations - Pune, Maharashtra\n"
+            f"https://in.indeed.com/rc/clk/dl?jk=job{n:04d}&from=ja&qd=t{n}"
+            for n in range(1, 11)
+        )
+        client = FakeAlertClient([_message("m1", body=body,
+                                           sender="Indeed <donotreply@jobalert.indeed.com>")])
+        result = alerts.sync_alerts(connected, settings, client=client)
+        assert len(result["parsed_jobs"]) == 10
+        assert connected.count("job") == 10
+        assert not [item for item in result["deferred_imports"]
+                    if item["reason"] == "import cap reached"]
+
+    def test_duplicates_do_not_consume_the_import_budget(self, connected, settings):
+        # Structured alert listings only: the body carries title, company and
+        # location, so nothing is fetched over the network. A second sync of the
+        # same digest must re-detect every posting as a duplicate without
+        # spending the per-message import budget on them.
+        body = "Indeed Job Alert\n3 new jobs\n\n" + "\n\n".join(
+            f"Penetration Tester {n}\nAcme Innovations - Pune, Maharashtra\n"
+            f"https://in.indeed.com/rc/clk/dl?jk=job{n:04d}&from=ja&qd=t{n}"
+            for n in range(1, 4)
+        )
+        client = FakeAlertClient([_message("m1", body=body,
+                                           sender="Indeed <donotreply@jobalert.indeed.com>")])
+        alerts.sync_alerts(connected, settings, client=client)
+        second = alerts.sync_alerts(connected, settings, client=client, max_imports=1)
+        assert connected.count("job") == 3
+        assert [item["action"] for item in second["parsed_jobs"]] == ["duplicate"] * 3
+        assert not [item for item in second["deferred_imports"]
+                    if item["reason"] == "import cap reached"]
+
 
 class TestParsing:
     def test_headers_are_lowercased(self):

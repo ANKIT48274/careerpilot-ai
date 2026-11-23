@@ -8,6 +8,7 @@ operator has configured every credential and passes ``confirm="SEND"``.
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 import httpx
@@ -27,6 +28,17 @@ TEMPLATE_LANG = "CAREERPILOT_WHATSAPP_TEMPLATE_LANG"
 
 REQUIRED = (PHONE_ID, TOKEN, RECIPIENT)
 
+# Official documentation only. Kept here so the CLI, dashboard and docs report
+# the same links without duplicating them.
+DOCS = {
+    "cloud_api": "https://developers.facebook.com/docs/whatsapp/cloud-api",
+    "templates": "https://developers.facebook.com/docs/whatsapp/business-management-api/message-templates",
+    "phone_numbers": "https://developers.facebook.com/docs/whatsapp/cloud-api/phone-numbers",
+    "access_tokens": "https://developers.facebook.com/docs/whatsapp/business-management-api/get-started",
+    "business_policy": "https://business.whatsapp.com/policy",
+    "app_dashboard": "https://developers.facebook.com/apps/",
+}
+
 
 class WhatsAppError(RuntimeError):
     """Configuration or delivery failure."""
@@ -40,20 +52,46 @@ def enabled() -> bool:
     return _flag(ENABLED_FLAG).lower() in {"1", "true", "yes", "on"}
 
 
+def _local_issues() -> list[str]:
+    """Format checks that need no Meta call and never reveal a value."""
+    issues: list[str] = []
+    phone_id = _flag(PHONE_ID)
+    if phone_id and not phone_id.isdigit():
+        issues.append(f"{PHONE_ID} must be the numeric Meta Phone Number ID (digits only)")
+    recipient = _flag(RECIPIENT)
+    if recipient and not re.fullmatch(r"\+?[1-9]\d{7,14}", recipient):
+        issues.append(f"{RECIPIENT} must be an E.164 number such as 919800000000")
+    language = _flag(TEMPLATE_LANG) or "en"
+    if not re.fullmatch(r"[a-z]{2}(?:_[A-Z]{2})?", language):
+        issues.append(f"{TEMPLATE_LANG} must look like 'en' or 'en_US'")
+    if not _flag(TEMPLATE_DIGEST) and not _flag(TEMPLATE_ALERT):
+        issues.append("at least one approved template name is required")
+    return issues
+
+
 def status() -> dict[str, Any]:
     missing = [name for name in REQUIRED if not _flag(name)]
+    issues = _local_issues()
+    templates = {
+        "digest": _flag(TEMPLATE_DIGEST) or None,
+        "alert": _flag(TEMPLATE_ALERT) or None,
+    }
+    ready = bool(enabled() and not missing and not issues and any(templates.values()))
     return {
         "enabled": enabled(),
         "configured": not missing,
+        "ready_to_send": ready,
         "missing": missing,
+        "issues": issues,
         "recipient_set": bool(_flag(RECIPIENT)),
-        "templates": {
-            "digest": _flag(TEMPLATE_DIGEST) or None,
-            "alert": _flag(TEMPLATE_ALERT) or None,
-        },
+        "templates": templates,
         "language": _flag(TEMPLATE_LANG) or "en",
         "transport": "meta_cloud_api",
         "web_automation": False,
+        "live_test": "never run",
+        "docs": DOCS,
+        "note": ("Template messages only, and only with every Meta credential present. "
+                 "A live test is required before this can be reported as connected."),
     }
 
 
@@ -85,6 +123,8 @@ def send_template(kind: str, params: list[str], *, confirm: str,
     state = status()
     if not state["configured"]:
         raise WhatsAppError("WhatsApp is not configured: missing " + ", ".join(state["missing"]))
+    if state["issues"]:
+        raise WhatsAppError("WhatsApp configuration is invalid: " + "; ".join(state["issues"]))
     if kind not in {"digest", "alert"}:
         raise WhatsAppError(f"Unknown template kind: {kind}")
     template = (state["templates"].get(kind) or "").strip()

@@ -13,7 +13,29 @@ import feedparser
 
 from ..models import DiscoveredJob
 from ..textutil import html_to_text, sanitize_text
+from ..urls import UnsafeURLError, validate_public_url
 from .base import BaseConnector, ConnectorHealth, FetchError
+
+
+def _validated_feed_url(feed_url: str) -> str:
+    """Validate a feed URL before any network request.
+
+    The seeded ``feeds`` source row is a placeholder and carries no URL, so an
+    empty value here is a configuration state, not a transport failure. Return
+    a plain, actionable message instead of feeding it to the HTTP client, which
+    would report the confusing ``blocked URL (empty URL)``.
+    """
+    url = (feed_url or "").strip()
+    if not url:
+        raise FetchError(
+            "feed URL is empty: add the private alert feed URL with "
+            "careerpilot sources feed add --name \"<name>\" --url <https feed URL>"
+        )
+    try:
+        validate_public_url(url)
+    except UnsafeURLError as exc:
+        raise FetchError(f"invalid feed URL: {exc}") from exc
+    return url
 
 
 def _entry_date(entry: Any) -> str | None:
@@ -42,6 +64,7 @@ class FeedConnector(BaseConnector):
     kind = "feed"
 
     def fetch_feed(self, feed_url: str, feed_title: str = "", *, limit: int = 100) -> list[DiscoveredJob]:
+        feed_url = _validated_feed_url(feed_url)
         text = self.get_text(feed_url)
         parsed = feedparser.parse(text)
         if parsed.bozo and not parsed.entries:

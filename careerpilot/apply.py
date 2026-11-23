@@ -15,7 +15,9 @@ literally appears in the posting.
 """
 from __future__ import annotations
 
+import os
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from . import roles as role_taxonomy
@@ -42,6 +44,24 @@ DEFAULT_POLICY: dict[str, Any] = {
 }
 
 AUTO_ENABLE_PHRASE = "ENABLE AUTO APPLY"
+
+# A rule-based send is only allowed when the posting itself can be verified.
+# Alert emails ship a truncated excerpt, so they must never qualify.
+JD_PARTIAL_MARKERS = (
+    "partial listing",
+    "alert excerpt",
+    "open the original posting",
+    "imported from a indeed job-alert",
+    "imported from a linkedin job-alert",
+    "imported from a foundit job-alert",
+)
+JD_MIN_CHARS = 600
+JD_MIN_REQUIREMENTS = 2
+JOB_CLOSED_STATUSES = {"closed", "expired", "removed", "archived", "filled"}
+JOB_VERIFIED_MAX_AGE_DAYS = 30
+
+RESUME_SUFFIXES = {".pdf"}
+MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 
 
 def get_policy(db: Database) -> dict[str, Any]:
@@ -128,8 +148,85 @@ def _daily_sent_count(db: Database) -> int:
         "AND channel = 'email' AND substr(at, 1, 10) = ?", (today,), default=0))
 
 
-def evaluate(db: Database, settings, job_id: str) -> dict[str, Any]:
-    """Decide whether a job may become an automated email application."""
+def _job_is_active(job: dict[str, Any]) -> tuple[bool, str]:
+    status = str(job.get("status") or "").strip().lower()
+    if status in JOB_CLOSED_STATUSES:
+        return False, f"posting status is {status}"
+    stamp = str(job.get("last_verified_at") or "").strip()
+    if not stamp:
+        return False, "posting was never verified against the source"
+    try:
+        checked = datetime.fromisoformat(stamp)
+    except ValueError:
+        return False, f"unreadable verification timestamp: {stamp}"
+    if checked.tzinfo is None:
+        checked = checked.replace(tzinfo=timezone.utc)
+    age = datetime.now(timezone.utc) - checked
+    if age.days > JOB_VERIFIED_MAX_AGE_DAYS:
+        return False, f"posting last verified {age.days} days ago"
+    return True, f"status {status or 'unknown'}, verified {str(stamp)[:10]}"
+
+
+def _jd_completeness(db: Database, job: dict[str, Any]) -> tuple[bool, str]:
+    text = " ".join(
+        part for part in (job.get("description"), job.get("responsibilities")) if part
+    ).strip()
+    low = text.lower()
+    for marker in JD_PARTIAL_MARKERS:
+        if marker in low:
+            return False, (
+                "posting is an alert excerpt, not the full description "
+                f"(found {marker!r}); open the original posting first"
+            )
+    if len(text) < JD_MIN_CHARS:
+        return False, f"description is only {len(text)} chars; cannot verify the real JD"
+    tail = text.rstrip()
+    if tail.endswith(("…", "...")) or len(tail.splitlines()[-1]) > 300:
+        return False, "description looks truncated mid-sentence or mid-URL"
+    reqs = int(db.scalar(
+        "SELECT COUNT(*) FROM job_requirement WHERE job_id = ?", (job["id"],), default=0))
+    if reqs < JD_MIN_REQUIREMENTS:
+        return False, f"only {reqs} requirement(s) extracted from the JD"
+    return True, f"full description ({len(text)} chars, {reqs} requirements)"
+
+
+def resume_attachment(application: dict[str, Any]) -> tuple[Path | None, str]:
+    """Return the tailored resume file to attach, or an explanation why not."""
+    ref = str(application.get("resume_ref") or "").strip()
+    if not ref:
+        return None, "no tailored resume is attached (resume_ref is empty)"
+    path = Path(ref).expanduser()
+    if not path.is_absolute():
+        return None, f"resume reference is not a file path: {ref}"
+    if not path.exists():
+        return None, f"resume file does not exist: {ref}"
+    if not path.is_file():
+        return None, f"resume path is not a regular file: {ref}"
+    if path.suffix.lower() not in RESUME_SUFFIXES:
+        return None, f"resume is not a PDF: {ref}"
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        return None, f"resume file is unreadable: {exc}"
+    if size == 0:
+        return None, f"resume file is empty: {ref}"
+    if size > MAX_ATTACHMENT_BYTES:
+        return None, f"resume file is larger than {MAX_ATTACHMENT_BYTES} bytes: {size}"
+    if not os.access(path, os.R_OK):
+        return None, f"resume file is not readable: {ref}"
+    head = path.open("rb").read(5)
+    if head != b"%PDF-":
+        return None, f"resume file is not a valid PDF (bad header): {ref}"
+    return path, f"{path.name} ({size} bytes, PDF header ok)"
+
+
+def evaluate(db: Database, settings, job_id: str, *, strict: bool = False) -> dict[str, Any]:
+    """Decide whether a job may become an automated email application.
+
+    ``strict=True`` adds the gates that a rule-based (no per-email approval)
+    send must satisfy: a live, recently verified posting, a complete job
+    description, and a published, verifiable recipient.
+    """
     policy = get_policy(db)
     checks: list[dict[str, Any]] = []
 
@@ -189,6 +286,20 @@ def evaluate(db: Database, settings, job_id: str) -> dict[str, Any]:
         add("recipient_history", recent is None,
             "recipient not contacted recently" if recent is None
             else f"already contacted {route['email']} on {str(recent['sent_at'])[:10]}")
+        if strict:
+            domain_ok = bool(route.get("email_domain_ok"))
+            add("recipient_affiliation", domain_ok,
+                "published on the employer domain" if domain_ok
+                else "published address is not on the employer domain; verify the agency manually")
+            confidence_ok = str(route.get("confidence") or "").lower() in {"high", "medium"}
+            add("recipient_confidence", confidence_ok,
+                f"route confidence {route.get('confidence')}")
+
+    if strict:
+        ok, detail = _job_is_active(job)
+        add("job_active", ok, detail)
+        ok, detail = _jd_completeness(db, job)
+        add("full_jd", ok, detail)
 
     blocking_failures = [c for c in checks if c["blocking"] and not c["ok"]]
     return {
@@ -312,7 +423,8 @@ def _policy_allows_send(db: Database, policy: dict[str, Any],
 
 def send(db: Database, settings, application_id: str, *, confirm: str,
          provider: str | None = None, queue: bool = False,
-         client: Any | None = None) -> dict[str, Any]:
+         client: Any | None = None,
+         attachment_path: Path | None = None) -> dict[str, Any]:
     """Send one prepared email application. Every gate must pass."""
     if confirm != "SEND":
         raise ValueError("Sending requires confirm='SEND'.")
@@ -326,6 +438,14 @@ def send(db: Database, settings, application_id: str, *, confirm: str,
         raise ValueError(f"Application is {app['status']} and cannot be sent.")
     policy = get_policy(db)
     _policy_allows_send(db, policy, app, queue=queue)
+
+    attachment = attachment_path
+    if policy["mode"] == "rule_based":
+        # No human reviews this email, so the resume must be real and on disk.
+        path, reason = resume_attachment(app)
+        if path is None:
+            raise ValueError(f"Automatic send blocked: {reason}.")
+        attachment = path
 
     email = (app.get("application_email") or "").strip()
     if not email:
@@ -342,7 +462,10 @@ def send(db: Database, settings, application_id: str, *, confirm: str,
     if draft["status"] != "approved":
         raise ValueError("Draft must be approved before sending (careerpilot outreach approve).")
 
-    selected = (provider or resolve_provider()).strip().lower()
+    selected = (provider or (resolve_provider() if policy["mode"] != "rule_based"
+                             else "") or "").strip().lower()
+    if not selected:
+        selected = "gmail_api" if policy["mode"] == "rule_based" else "none"
     if selected not in PROVIDERS:
         raise ValueError(f"Unknown provider: {selected}")
     if selected == "none":
@@ -350,12 +473,17 @@ def send(db: Database, settings, application_id: str, *, confirm: str,
     if selected == "smtp":
         from .outreach import send_approved as smtp_send
 
+        if attachment is not None:
+            raise ValueError(
+                "Resume attachments are only supported through the Gmail API provider; "
+                "select --provider gmail_api.")
         result = smtp_send(db, draft["id"], confirm="SEND")
         message_id = None
     else:
         from .gmail.send import send_draft
 
-        result = send_draft(db, settings, draft["id"], confirm="SEND", client=client)
+        result = send_draft(db, settings, draft["id"], confirm="SEND", client=client,
+                            attachment_path=attachment)
         message_id = result.get("message_id")
 
     confirmation = f"gmail:{message_id}" if message_id else "smtp:sent"
@@ -373,22 +501,31 @@ def send(db: Database, settings, application_id: str, *, confirm: str,
         db.execute("UPDATE gmail_message SET category = 'application_sent' WHERE message_id = ?",
                    (message_id,))
     db.audit("apply.sent", "application", application_id,
-             {"email": email, "provider": selected, "message_id": message_id})
+             {"job_id": app["job_id"], "company": app.get("company"),
+              "title": app.get("title"), "source_url": app.get("job_url"),
+              "email": email, "provider": selected, "message_id": message_id,
+              "resume_ref": app.get("resume_ref"),
+              "resume_attached": attachment.name if attachment else None,
+              "score": (stored_match(db, app["job_id"]) or {}).get("score")})
     return {
         "application": dict(db.one("SELECT * FROM application WHERE id = ?", (application_id,))),
         "provider": selected,
         "message_id": message_id,
         "confirmation": confirmation,
         "draft_id": draft["id"],
+        "attachment": attachment.name if attachment else None,
     }
 
 
-def queue(db: Database, settings, *, confirm: str) -> dict[str, Any]:
+def queue(db: Database, settings, *, confirm: str | None = None,
+          dry_run: bool = False) -> dict[str, Any]:
     """Rule-based queue: evaluate eligible jobs, prepare, approve and send them.
 
     One explicit invocation is the human authorisation for the bounded batch.
+    ``dry_run=True`` only reports what would happen; it never prepares, approves
+    or sends anything.
     """
-    if confirm != "SEND":
+    if not dry_run and confirm != "SEND":
         raise ValueError("A queue run requires confirm='SEND'.")
     policy = get_policy(db)
     if policy["mode"] != "rule_based":
@@ -396,15 +533,30 @@ def queue(db: Database, settings, *, confirm: str) -> dict[str, Any]:
     if not policy.get("enabled"):
         raise ValueError("Rule-based mode is not enabled.")
     rows = db.query(
-        "SELECT DISTINCT j.id FROM job j "
+        "SELECT DISTINCT j.id, j.company_name, j.title, m.score FROM job j "
         "LEFT JOIN job_match m ON m.job_id = j.id "
         "WHERE j.ignored = 0 AND (j.saved = 1 OR j.status = 'shortlisted' OR m.score >= ?) "
         "ORDER BY COALESCE(m.score, 0) DESC LIMIT 50",
         (float(policy["min_match_score"]),),
     )
+    if dry_run:
+        report = []
+        for row in rows:
+            decision = evaluate(db, settings, row["id"], strict=True)
+            report.append({
+                "job_id": row["id"],
+                "company": row["company_name"],
+                "title": row["title"],
+                "score": row["score"],
+                "eligible": decision["eligible"],
+                "blocking": decision["blocking_failures"],
+            })
+        return {"candidates": len(rows), "dry_run": True,
+                "eligible": sum(1 for item in report if item["eligible"]),
+                "jobs": report, "policy": policy}
     sent, blocked = [], []
     for row in rows:
-        decision = evaluate(db, settings, row["id"])
+        decision = evaluate(db, settings, row["id"], strict=True)
         if not decision["eligible"]:
             blocked.append({"job_id": row["id"], "reasons": decision["blocking_failures"]})
             continue
@@ -413,10 +565,15 @@ def queue(db: Database, settings, *, confirm: str) -> dict[str, Any]:
             blocked.append({"job_id": row["id"], "reasons": [prepared.get("reason")]})
             continue
         app_id = prepared["application"]["id"]
+        attachment, reason = resume_attachment(prepared["application"])
+        if attachment is None:
+            blocked.append({"job_id": row["id"], "reasons": [f"resume: {reason}"]})
+            continue
         try:
             transition(db, app_id, "USER_APPROVED",
                        note="Rule-based policy approved the prepared application.")
-            outcome = send(db, settings, app_id, confirm="SEND", queue=True)
+            outcome = send(db, settings, app_id, confirm="SEND", queue=True,
+                           attachment_path=attachment)
             sent.append({"job_id": row["id"], "application_id": app_id,
                          "message_id": outcome.get("message_id")})
         except ValueError as exc:

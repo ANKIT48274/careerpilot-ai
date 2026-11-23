@@ -16,6 +16,15 @@ from careerpilot.models import DiscoveredJob
 from careerpilot.store import seed_companies, seed_preferences, seed_sources
 
 
+@pytest.fixture(autouse=True)
+def _isolate_composio_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Never read the operator's real Composio key or environment in a test."""
+    monkeypatch.setenv("CAREERPILOT_COMPOSIO_KEY_FILE", str(tmp_path / "no-composio-key"))
+    monkeypatch.delenv("COMPOSIO_API_KEY", raising=False)
+    monkeypatch.delenv("COMPOSIO_CONNECTED_ACCOUNT_ID", raising=False)
+    monkeypatch.delenv("COMPOSIO_API_BASE", raising=False)
+
+
 @pytest.fixture()
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     data = tmp_path / "data"

@@ -17,6 +17,16 @@ class DuplicateResult:
     existing_id: str | None = None
 
 
+# System-generated alert excerpts are not job descriptions. Two different
+# postings at one employer produce near-identical alert text (company, rating,
+# city, salary band), so excerpt similarity must never merge them.
+ALERT_STUB_MARKER = "partial listing"
+
+
+def _is_alert_stub(description: str | None) -> bool:
+    return ALERT_STUB_MARKER in (description or "").lower()
+
+
 def _norm_loc(value: str | None) -> str:
     return " ".join((value or "").lower().replace(",", " ").split())
 
@@ -45,10 +55,15 @@ def find_duplicate(db, job: NormalizedJob) -> DuplicateResult:
 
     # Description similarity within the same company. An alert-imported job has
     # no description yet, so an empty fingerprint must not match another empty
-    # one or two unrelated postings at the same company would merge.
+    # one or two unrelated postings at the same company would merge. Two alert
+    # excerpts are also excluded: they are template text, not a job description.
+    if _is_alert_stub(job.description):
+        return DuplicateResult(False)
     target_tokens = token_set(job.description)
     has_description = bool((job.description or "").strip())
     for row in candidates:
+        if _is_alert_stub(row["description"]):
+            continue
         row_has_description = bool((row["description"] or "").strip())
         if has_description and row_has_description:
             if row["fingerprint"] and job.fingerprint and row["fingerprint"] == job.fingerprint:

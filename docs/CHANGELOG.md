@@ -2,6 +2,269 @@
 
 All notable changes to CareerPilot AI.
 
+## 2.1.0 — 2026-11-18
+
+The Python backend now has a real, read-only LinkedIn link. MCP stays the
+agent path; the backend uses Composio's REST API with a project API key.
+
+### Added
+
+- **`careerpilot/linkedin_backend.py`.** Two credential paths, chosen by prefix:
+  a project key (`ak_...`) calls Composio's REST API
+  (`POST /api/v3/tools/execute/{tool_slug}`); a workspace consumer key
+  (`ck_...`) speaks the MCP endpoint (`connect.composio.dev/mcp`) and wraps the
+  read in `COMPOSIO_MULTI_EXECUTE_TOOL`. Only sanitised facts are recorded. The
+  key comes from `COMPOSIO_API_KEY` or
+  `~/.config/careerpilot/composio_api_key` (`0600`), is never stored in the
+  database, and is redacted from errors.
+- **Read-only allow-list.** 16 LinkedIn `read` slugs. A write slug is refused
+  before any HTTP request; the paid `job_search` tools are excluded so the
+  backend cannot spend credits. No retries.
+- **Key-kind guidance.** A `uak_...` user key is refused with the header it
+  would need, and an unrecognised key names the two accepted formats.
+- **CLI.** `linkedin backend-status` (offline), `linkedin backend-connect`
+  (discover account + `WHO_AM_I`), `linkedin backend-test` (one profile read).
+  Backend successes pass through the same `record-live-test` gate.
+- **Dashboard.** `linkedin status` and `/connections` show
+  `connected via Composio REST API (read-only)` separately from the MCP state;
+  the Composio row reports `backend_mcp_calls` and `backend_rest_calls`.
+
+### Safety
+
+- `tests/conftest.py` points every test at a nonexistent key file and clears
+  `COMPOSIO_API_KEY`, so the suite can never use the operator's real key.
+- Backend calls are explicit only; nothing is scheduled or polled.
+
+### Tests
+
+- 612 passed. New file `tests/test_linkedin_backend.py` covers key sources and
+  masking, write/paid/unknown slug refusal before any request, REST account
+  discovery, the MCP consumer-key transport over SSE, secret-free storage,
+  error redaction, offline status, and both dashboard rows.
+
+## 2.0.6 — 2026-11-18
+
+LinkedIn OAuth completed and the capability table closed out with real results.
+Two rows are `BLOCKED` by the provider, not by missing code, and the dashboard
+now shows the provider's own error instead of hiding it.
+
+### Added
+
+- **Failed live tests are recorded and surfaced.** `careerpilot linkedin
+  record-live-test` accepts `ok: false`; `status` reports the row as `BLOCKED`
+  with the tool's error in `detail` and in `missing`. A later success for the
+  same capability replaces the failure.
+- **Third-party job reads catalogued.** `JOB_SEARCH_JOBS_API_LINKEDIN_SEARCH_JOBS`
+  and `JOB_SEARCH_JOBS_API_LINKEDIN_GET_JOB` are recorded with
+  `auth=composio_instant` and `paid=true`, so job rows can never look like the
+  candidate's LinkedIn grant.
+- **Platform row honesty.** `overall_state` is `LIVE_TESTED` only when every read
+  row is live; otherwise the LinkedIn row reads `PARTIALLY_AVAILABLE`.
+
+### Changed
+
+- `connections.py` LinkedIn action text now names the blocked rows and the
+  `job_search` credit requirement instead of saying job discovery is only
+  alert-based.
+
+### Verified against the live account
+
+- `LINKEDIN_WHO_AM_I` and `LINKEDIN_GET_MY_INFO` succeed (identity, profile).
+- `LINKEDIN_GET_POST_CONTENT` returns `403 Forbidden` for three real public
+  posts (`ugcPost` and `share` URNs): LinkedIn limits member-post reads to
+  approved partners.
+- `JOB_SEARCH_*_LINKEDIN_*` is refused before reaching the provider: the
+  Composio instant wallet is out of credits (~$0.0002 per funded call).
+
+### Tests
+
+- 599 passed. New cases cover a failed read blocking its row with the reason, a
+  paid job tool that refused reading `BLOCKED` not `CONNECTED`, and a later
+  success clearing the block.
+
+## 2.0.5 — 2026-11-18
+
+LinkedIn over the Composio MCP gateway, limited to capabilities the real
+catalogue and the real account actually support. No LinkedIn token, cookie or
+password is stored; the Python backend never calls MCP.
+
+### Added
+
+- **Composio MCP in OpenCode.** `composio` is a global remote server
+  (`https://connect.composio.dev/mcp`) in the OpenCode V2 `mcp.servers` object.
+  OAuth credentials stay outside the config, which is parsed and validated.
+- **Real LinkedIn catalogue.** 29 tools recorded: 16 read (identity, member and
+  company profile, one post by URN, reactions, media metadata, Marketing API
+  targeting) and 13 write (post, article share, video post, comment, delete,
+  image/document/video upload). No job-search, job-details, messaging or
+  application tool exists in the LinkedIn toolkit, so none is claimed.
+- **`careerpilot linkedin`.** `status` reports nine independent states; the
+  agent hands over only sanitised, verified facts with `record-connection`,
+  `record-catalog` and `record-live-test`. A live test is refused unless the tool
+  is in the catalogue and classified `read`, and a success needs evidence.
+- **Safe imports.** `linkedin import-post` stores a hiring post the candidate
+  supplied; `linkedin import-job` records a LinkedIn job with an explicit title
+  and company and never fetches LinkedIn.
+- **Dashboard.** LinkedIn now shows per-capability states instead of one
+  "alert/manual" label; a separate Composio MCP service row reports the gateway
+  and the backend/agent split.
+- **`docs/LINKEDIN_COMPOSIO.md`.** The two links, the verified catalogue, the
+  scope warning, the commands and the limits.
+
+### Fixed
+
+- `hiring_posts.record_post` accepts a `source_platform` (so a LinkedIn post is
+  stored as `linkedin`) and derives a stable fallback URL from a SHA-256 digest
+  instead of Python's per-process `hash()`.
+
+## 2.0.4 — 2026-11-18
+
+Naukri account integration built only from documented, authorised functions.
+No candidate API was found or invented; credentials are never stored.
+
+### Added
+
+- **Official integration finding.** Naukri exposes no candidate API, candidate
+  OAuth flow or documented self-service export. The only official API is a paid,
+  employer-side partner key for publishing jobs (documented by Workable), which
+  a candidate cannot use. `careerpilot naukri status` reports this and the
+  supported local capabilities.
+- **Official page access.** `careerpilot naukri open [account|applications|
+  alerts|profile]` opens the official page in the candidate's own browser; no
+  request is made by CareerPilot.
+- **Profile export import.** `naukri import-profile --file P --confirm IMPORT`
+  reads a candidate-supplied JSON/text/HTML/PDF profile export, keeps only
+  labelled facts, drops password/OTP/cookie/token fields, stores the record
+  privately in the data directory and never prints the values.
+- **Application-history import.** `naukri import-applications --file P --confirm
+  IMPORT [--dry-run] [--assume-applied]` reads CSV/TSV/JSON/saved HTML tables,
+  matches rows to stored Naukri jobs by job id, URL then company + designation,
+  and records the reported status as evidence. A row with no status and no
+  applied date is skipped unless the candidate explicitly passes
+  `--assume-applied`. Missing jobs are created only when the row has a real
+  Naukri link or job id.
+- **Verified full-JD import.** `naukri jd` checks company, designation, location
+  and job id inside the supplied document before replacing an alert excerpt,
+  then re-extracts requirements and re-scores the match. Alert markers are still
+  refused.
+- **Application notifications.** `gmail naukri-status [--dry-run]` classifies
+  Naukri status mail as submitted/viewed/shortlisted/assessment/interview/
+  rejected/unknown and updates exactly one matching application only when the
+  message states the signal. Same-message replay is idempotent; marketing
+  digests are never evidence.
+- **Apply / Easy Apply preparation.** `naukri prepare JOB_ID [--resume]` creates
+  the application record, stores the checklist and truthful answer outlines,
+  keeps the official URL and marks submission as the candidate's own action.
+  `naukri record` records the completed outcome; `APPLIED` needs submission
+  evidence.
+- Tracker helpers `import_application` (historical evidence) and `record_signal`
+  (single notification, evidence-deduplicated, lifecycle-safe).
+- `PARTIALLY_AVAILABLE` connection details for Naukri now name the supported
+  candidate-side functions instead of saying only "alert/manual".
+
+### Fixed
+
+- `update_job_details` allowed a `salary_text` field that has no column in the
+  `job` table; the allow-list now matches the schema.
+- Direct submission evidence can move an application to `APPLIED` from
+  `SHORTLISTED`, `RESUME_REQUESTED` or `RESUME_READY` instead of being rejected
+  by the forward-only lifecycle.
+
+## 2.0.3 — 2026-11-18
+
+Rule-based application emailing, enabled on the candidate's explicit written
+authorization. Still no email sent, no application submitted, no scheduler
+enabled.
+
+### Added
+
+- **Strict auto-send gates.** A `rule_based` queue run now also requires a live,
+  recently verified posting, a real job description (alert excerpts, short and
+  truncated text are rejected), a JD-derived score, and a published address on
+  the employer domain with medium/high confidence.
+- **Real resume attachment.** Application emails carry the tailored resume as a
+  PDF attachment. The file must exist, be a regular PDF under 8 MiB with a valid
+  header; otherwise the application stays in manual review and nothing is sent.
+  Only the Gmail API provider can carry the attachment.
+- **`apply run --dry-run`** reports every candidate and its blocking checks
+  without preparing, approving or sending anything.
+- **`apply check --strict`** to inspect the automatic-send gates for one job.
+- **`jobs update JOB_ID --file patch.json`** replaces an alert stub with the
+  candidate-verified full posting text, re-extracts requirements and marks the
+  posting verified. It refuses text that still contains an alert marker.
+- **`jobs analyze --job-id JOB_ID`** re-scores a single job after its details change.
+- **Naukri alert ingestion.** Real Naukri cards (title above the link, company
+  and location below it) are parsed from the Gmail read-only alert stream. Each
+  imported job keeps its original Naukri URL and job id, plus experience (the
+  card label or the `N-to-M-years` range in the posting URL), salary and
+  published date when the card literally shows them, and employment type when
+  stated. The description stays a marked partial excerpt.
+- Repeated cards are de-duplicated by posting path, so one digest that lists the
+  same job several times, or the same job across several digests, yields one
+  record. Re-importing refreshes a stored alert stub with newly parsed facts but
+  never overwrites a candidate-supplied full description.
+- `gmail alerts` now reports how many portal alerts are ready to import, which
+  the dry run previously hid behind "Parsed 0".
+- Bare Naukri salary bands ("3-4 Lacs PA", "50,000-1.25 Lacs PA", "Not disclosed")
+  are recorded as published salary text instead of being ignored.
+- Audit records for sent applications now include job id, company, title, source
+  URL, recipient, score, resume reference, attachment name and message id.
+
+### Fixed
+
+- The documented activation command used a mode name that does not exist
+  (`rule_based_auto_application_email`). The supported mode is `rule_based` with
+  the phrase `ENABLE AUTO APPLY`; docs now match the code.
+- Salary parsing treated an experience range ("0 to 5 years") as a salary band
+  whenever the same card also mentioned "Lacs PA", producing bands like 0-5 lakh,
+  and scaled a mixed range ("50,000-1.25 Lacs PA") to 5,000,000,000. Duration
+  ranges are now removed before parsing and a rupee figure inside a lakh band is
+  no longer multiplied.
+- Role taxonomy missed real Indian titles such as "Cyber Security Intern",
+  "Security Test Engineer", "Vulnerability Management Engineer" and
+  "Vulnerability Assessment and Pen-testing Intern", so they could never be
+  classified or queued. Titles added to `config/roles.yaml` and `search.roles`.
+
+### Tests
+
+- 507 passing. New `tests/test_auto_apply_gates.py` covers liveness/JD gates,
+  alert-excerpt rejection, resume PDF validation, Gmail attachment encoding,
+  queue dry run, daily limit and duplicate-send refusal.
+
+## 2.0.2 — 2026-11-18
+
+Local hardening pass. No new permissions, no email sent, no application
+submitted, no recurring automation enabled.
+
+### Fixed
+
+- **Empty feed URL produced a confusing transport error.** The seeded `feeds`
+  source placeholder was once health-checked as if it were a feed, leaving the
+  stale error `blocked URL (empty URL)`. Feed URLs are now validated before any
+  request, with an actionable message; blank/whitespace URLs create no record.
+- **Empty feed registry is no longer reported as a failure.** `sources list`,
+  `connections` and the dashboard show `not_configured` until a real feed URL
+  exists. History is untouched.
+- **Gmail send readiness was misreported.** `doctor` said "draft-only (SMTP not
+  configured)" even when Gmail send was authorised and enabled. It now reports
+  Gmail API readiness separately from the default provider.
+
+### Added
+
+- WhatsApp local preflight checks (numeric Phone Number ID, E.164 recipient,
+  language, templates) and a `ready_to_send` field. A dashboard card on
+  `/automation` shows the same state. No Meta credentials were invented.
+- Documentation of the empty RSS registry and why no official Indian
+  recruitment feed was added.
+- Tests for blank feed URLs, no-network validation, empty-registry reporting
+  and WhatsApp local validation.
+
+### Verified
+
+- 488 offline tests pass (was 480).
+- Scheduler units installed and disabled; dry run succeeded (23 sources,
+  0 failures, nothing stored).
+
 ## 2.0.1 — 2026-11-18
 
 Alert ingestion fixes found by connecting a real mailbox. No new permissions,

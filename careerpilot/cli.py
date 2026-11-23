@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from datetime import date, timedelta
@@ -40,6 +41,7 @@ from .store import (
     add_feed,
     candidate_preferences,
     ensure_company,
+    feed_registry_summary,
     get_job,
     get_preference,
     job_by_url,
@@ -87,6 +89,8 @@ from .delivery import send_approved as send_approved_email
 from . import apply as apply_workflow
 from . import email_routes
 from . import hiring_posts
+from . import linkedin as linkedin_mcp
+from . import linkedin_backend
 from .apply import approve as apply_approve
 from .apply import evaluate as apply_evaluate
 from .apply import get_policy as apply_policy
@@ -99,6 +103,7 @@ from .gmail import auth as gmail_auth
 from .gmail.auth import GmailError
 from .gmail.replies import sync_replies as sync_gmail_replies
 from .interviews import generate_preparation, save_answer
+from . import naukri as naukri_workflow
 
 
 EXIT_OK = 0
@@ -205,9 +210,24 @@ def cmd_doctor(args) -> int:
         f"min_score={policy['min_match_score']} daily_limit={policy['daily_limit']} "
         f"published_email_only={policy['require_published_email']}",
         level="info")
-    add("email_sending", not smtp_configured(), "draft-only (SMTP not configured)" if not smtp_configured() else "SMTP configured",
-        level="info")
     gmail_state = gmail_auth.status(settings, db)
+    gmail_send_ready = bool(
+        gmail_state.get("connected")
+        and gmail_state.get("send_enabled")
+        and any("gmail.send" in scope for scope in gmail_state.get("granted_scopes") or [])
+    )
+    if gmail_send_ready:
+        if policy["mode"] == "rule_based" and policy["enabled"]:
+            send_detail = ("Gmail API ready; rule_based sends use strict gates, a resume "
+                           "attachment and careerpilot apply run --confirm SEND")
+        else:
+            send_detail = ("Gmail API ready; every send still needs an approved draft, "
+                           "an eligible application and --provider gmail_api")
+    elif smtp_configured():
+        send_detail = "SMTP configured; sending needs an approved draft"
+    else:
+        send_detail = "draft-only (no send provider configured)"
+    add("email_sending", True, send_detail, level="info")
     if gmail_state["connected"]:
         detail = f"connected as {gmail_state['account'] or 'unknown'}"
     elif gmail_state["configured"]:
@@ -216,9 +236,14 @@ def cmd_doctor(args) -> int:
         detail = "not configured (optional)"
     add("gmail", gmail_state["connected"], detail, level="info")
     provider = resolve_email_provider()
-    add("email_provider", provider == "none",
-        "none (drafts export as .eml only)" if provider == "none" else f"{provider} selected; sending needs approval",
-        level="info")
+    if gmail_send_ready and provider == "none":
+        provider_detail = ("none selected by default; Gmail API is ready when explicitly "
+                           "selected with --provider gmail_api")
+    elif provider == "none":
+        provider_detail = "none (drafts export as .eml only)"
+    else:
+        provider_detail = f"{provider} selected; sending needs approval"
+    add("email_provider", True, provider_detail, level="info")
 
     for item in checks:
         marker = "OK  " if item["ok"] else ("WARN" if item["level"] == "warning"
@@ -265,18 +290,38 @@ def cmd_sources(args) -> int:
     settings, db = _db()
     if args.action == "list":
         rows = [dict(r) for r in db.query("SELECT * FROM job_source ORDER BY id")]
+        feed_state = feed_registry_summary(db)
+        for row in rows:
+            if row["kind"] == "feed" and not feed_state["configured"]:
+                # Empty registry: not configured, not a failed fetch. This is a
+                # display projection only; scan history and feed rows are kept.
+                row["health_status"] = "not_configured"
+                row["last_error"] = None
         all_companies = list_companies(db)
         counts: dict[str, int] = {}
         for company in all_companies:
             if company.get("ats_kind"):
                 counts[company["ats_kind"]] = counts.get(company["ats_kind"], 0) + 1
         if args.json:
-            emit({"sources": rows, "companies_by_kind": counts, "restricted": settings.sources.get("restricted_platforms", [])}, True)
+            emit({"sources": rows, "feeds": feed_state, "companies_by_kind": counts,
+                  "restricted": settings.sources.get("restricted_platforms", [])}, True)
         else:
             print("Configured sources:")
             for row in rows:
-                print(f"- {row['id']} ({row['kind']}) enabled={bool(row['enabled'])} health={row['health_status']}"
-                      + (f" error={row['last_error']}" if row["last_error"] else ""))
+                health = row["health_status"]
+                error = row["last_error"]
+                if row["kind"] == "feed" and not feed_state["configured"]:
+                    # Empty registry: not configured, not a failed fetch.
+                    health = "not_configured"
+                    error = None
+                print(f"- {row['id']} ({row['kind']}) enabled={bool(row['enabled'])} health={health}"
+                      + (f" error={error}" if error else ""))
+            if not feed_state["configured"]:
+                print(f"Alert feeds: 0 registered (feed source is {feed_state['state']}; "
+                      "add one with: careerpilot sources feed add --name \"<name>\" --url <https feed URL>)")
+            else:
+                print(f"Alert feeds: {feed_state['registered']} registered "
+                      f"({feed_state['enabled']} enabled)")
             print("Company boards:")
             for kind, count in sorted(counts.items()):
                 print(f"- {kind}: {count}")
@@ -298,6 +343,8 @@ def cmd_sources(args) -> int:
                           "careerpilot sources feed add --name \"Naukri alert\" --url <private feed URL>")
             return EXIT_OK
         if args.feed_action == "add":
+            if not (args.url or "").strip():
+                raise CLIError("A feed URL is required and must start with http:// or https://.")
             try:
                 validate_public_url(args.url)
             except UnsafeURLError as exc:
@@ -442,7 +489,8 @@ def cmd_jobs(args) -> int:
         if evidence is None:
             print(f"Cannot analyse: {status.get('error') or 'no candidate projection'}", file=sys.stderr)
             return EXIT_BLOCKED
-        result = analyze_jobs(db, settings, limit=args.limit, force=args.force)
+        result = analyze_jobs(db, settings, limit=args.limit, force=args.force,
+                              job_ids=args.job_id)
         if args.json:
             emit(result, True)
         else:
@@ -522,6 +570,34 @@ def cmd_jobs(args) -> int:
                 print(f"Duplicate prevented: application {result['application']['id']} already exists.")
             else:
                 print(f"Shortlisted: application {result['application']['id']} for {job['title']} at {job['company_name']}")
+        return EXIT_OK
+    if args.action == "update":
+        from .store import update_job_details
+
+        try:
+            payload = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        except OSError as exc:
+            raise CLIError(f"cannot read {args.file}: {exc}") from exc
+        except json.JSONDecodeError as exc:
+            raise CLIError(f"{args.file} is not valid JSON: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise CLIError("patch file must contain one JSON object")
+        try:
+            result = update_job_details(db, args.job_id, payload)
+        except ValueError as exc:
+            raise CLIError(str(exc)) from exc
+        if "description" in result["updated_fields"]:
+            job = get_job(db, args.job_id)
+            save_requirements(
+                db, args.job_id,
+                extract_requirements(job["description"] or "", job["title"] or ""),
+            )
+        if args.json:
+            emit(result, True)
+        else:
+            print(f"Updated {result['job_id']}: {', '.join(result['updated_fields'])} "
+                  f"({result['description_chars']} chars)")
+            print("Re-run the match: careerpilot jobs analyze --limit 1")
         return EXIT_OK
     if args.action == "import":
         connector = ManualImportConnector()
@@ -711,6 +787,94 @@ def cmd_applications(args) -> int:
     raise CLIError(f"unknown applications action: {args.action}")
 
 
+def cmd_naukri(args) -> int:
+    settings, db = _db()
+    if args.action == "status":
+        data = naukri_workflow.account_status(db)
+        human = "\n".join([
+            "Naukri integration (no candidate API, no login automation)",
+            f"Naukri jobs stored: {data['jobs']['naukri_stored']} "
+            f"({data['jobs']['with_full_description']} with a full description, "
+            f"{data['jobs']['alert_excerpt_only']} alert excerpt only)",
+            f"Applications tracked: {data['applications']}",
+            "Profile export imported: "
+            + (f"yes ({data['profile_import']['field_count']} fields, "
+               f"{data['profile_import']['imported_at']})"
+               if data["profile_import"]["imported"] else "no"),
+            "Signals: " + (", ".join(f"{k}={v}" for k, v in data["signals"].items()) or "none"),
+            "",
+            "Supported: alert emails, candidate exports, manual full JD, status emails, "
+            "Apply/Easy Apply preparation.",
+            "Not supported: login automation, CAPTCHA, session cookies or protected-page scraping.",
+        ])
+        emit(data, args.json, human=human)
+        return EXIT_OK
+    if args.action == "open":
+        result = naukri_workflow.open_page(args.target, url=args.url)
+        emit(result, args.json,
+             human=f"{result['url']}\n{'Opened in your browser.' if result['opened'] else 'Open this URL in your browser.'}\n{result['note']}")
+        return EXIT_OK
+    if args.action == "import-profile":
+        result = naukri_workflow.import_profile_export(
+            db, args.file, confirm=args.confirm)
+        emit(result, args.json, human="\n".join([
+            f"Imported profile fields ({result['field_count']}): {', '.join(result['fields'])}",
+            "Redacted credentials: " + (", ".join(result["redacted"]) or "none"),
+            "Stored privately; values are not printed.",
+        ]))
+        return EXIT_OK
+    if args.action == "import-applications":
+        result = naukri_workflow.import_applications_export(
+            db, args.file, confirm=args.confirm, dry_run=args.dry_run,
+            assume_applied=args.assume_applied)
+        if args.json:
+            emit(result, True)
+        else:
+            print(f"{'Dry run: ' if result['dry_run'] else ''}{result['rows']} row(s) read.")
+            print(f"Created: {len(result['created'])}, updated: {len(result['updated'])}, "
+                  f"skipped: {len(result['skipped'])}")
+            for item in result["skipped"][:10]:
+                print(f"  skipped row {item['row']}: {item['reason']}")
+        return EXIT_OK
+    if args.action == "jd":
+        result = naukri_workflow.import_full_jd(
+            db, job_id=args.job_id, job_ref=args.job_ref, path=args.file,
+            text=args.text, official_url=args.url, confirm=args.confirm)
+        human = [f"Updated {result['job_id']}: {', '.join(result['updated_fields'])} "
+                 f"({result['description_chars']} chars)."]
+        if result.get("match"):
+            human.append(f"Match re-scored: {result['match']['score']} "
+                         f"({result['match']['verdict']}).")
+        else:
+            human.append("Match not re-scored (no candidate profile projection).")
+        human.append(f"Requirements: {result['requirements']['mandatory']} mandatory, "
+                     f"{result['requirements']['preferred']} preferred.")
+        emit(result, args.json, human="\n".join(human))
+        return EXIT_OK
+    if args.action == "prepare":
+        result = naukri_workflow.prepare_easy_apply(
+            db, settings, args.job_id, with_resume=args.resume)
+        if args.json:
+            emit(result, True)
+        else:
+            print(f"Prepared {result['title']} at {result['company']} "
+                  f"(application {result['application_id']}).")
+            print(f"Official URL: {result['official_url'] or 'not stored — open Naukri yourself'}")
+            print(f"Prep status: {result['prep_status']}")
+            print(f"Resume: {result['resume'].get('status')}"
+                  + (f" ({result['resume'].get('error')})" if result["resume"].get("error") else ""))
+            print("Answers and checklist are stored. Submit the form yourself; nothing was sent.")
+        return EXIT_OK
+    if args.action == "record":
+        result = naukri_workflow.record_outcome(
+            db, args.application_id, status=args.status, evidence=args.evidence,
+            note=args.note)
+        emit(result, args.json, human=f"Status: {result.get('status')} "
+                                      f"(changed={result.get('changed')})")
+        return EXIT_OK
+    raise CLIError(f"unknown naukri action: {args.action}")
+
+
 def cmd_resume(args) -> int:
     settings, db = _db()
     from integrations.resume_harness import attach_reference, create_handoff
@@ -893,7 +1057,7 @@ def cmd_apply(args) -> int:
              human=f"Apply policy: mode={policy['mode']} enabled={policy['enabled']}")
         return EXIT_OK
     if args.action == "check":
-        decision = apply_evaluate(db, settings, args.job_id)
+        decision = apply_evaluate(db, settings, args.job_id, strict=args.strict)
         human = "\n".join(
             [f"{'ELIGIBLE' if decision['eligible'] else 'BLOCKED'} — family={decision['family']} "
              f"score={decision['score']}"]
@@ -940,9 +1104,21 @@ def cmd_apply(args) -> int:
         return EXIT_OK
     if args.action == "run":
         try:
-            result = apply_queue(db, settings, confirm=args.confirm)
+            result = apply_queue(db, settings, confirm=args.confirm,
+                                 dry_run=args.dry_run)
         except ValueError as exc:
             raise CLIError(str(exc)) from exc
+        if result.get("dry_run"):
+            lines = [f"Dry run: {result['candidates']} candidate(s), "
+                     f"{result['eligible']} eligible — nothing prepared or sent."]
+            for item in result["jobs"]:
+                score = "n/a" if item["score"] is None else f"{item['score']:.1f}"
+                status = "ELIGIBLE" if item["eligible"] else "BLOCKED"
+                lines.append(f"[{status}] {score:>5} {item['company']} — {item['title']}"
+                             + ("" if item["eligible"] else
+                                f"  ({', '.join(item['blocking'])})"))
+            emit(result, args.json, human="\n".join(lines))
+            return EXIT_OK
         emit(result, args.json, human=f"Rule-based run: {len(result['sent'])} sent, "
                                       f"{len(result['blocked'])} blocked "
                                       f"(of {result['candidates']} candidates).")
@@ -1002,13 +1178,19 @@ def cmd_notify(args) -> int:
         raise CLIError(f"unknown notification channel: {args.channel}")
     if args.action == "status":
         state = whatsapp.status()
-        emit(state, args.json, human="\n".join([
+        lines = [
             f"WhatsApp: {'enabled' if state['enabled'] else 'disabled'} "
             f"({'configured' if state['configured'] else 'missing: ' + ', '.join(state['missing'])})",
             f"Templates: digest={state['templates']['digest'] or '—'} "
             f"alert={state['templates']['alert'] or '—'} ({state['language']})",
+            f"Ready to send: {'yes' if state['ready_to_send'] else 'no'} "
+            f"(live test: {state['live_test']})",
             "Transport: Meta Cloud API only; no WhatsApp Web automation.",
-        ]))
+        ]
+        if state["issues"]:
+            lines.append("Local issues: " + "; ".join(state["issues"]))
+        lines.append("Docs: " + state["docs"]["cloud_api"])
+        emit(state, args.json, human="\n".join(lines))
         return EXIT_OK
     if args.action == "send":
         try:
@@ -1063,6 +1245,169 @@ def cmd_posts(args) -> int:
     return EXIT_OK
 
 
+def _record_backend_live_test(db, payload: dict) -> str:
+    """Store a backend success through the same live-test gate as the agent."""
+    try:
+        linkedin_mcp.record_live_test(db, payload, confirm=linkedin_mcp.CONFIRM_RECORD)
+    except linkedin_mcp.LinkedInError as exc:
+        return f"Live test not stored: {exc}"
+    return (f"Live test stored for {payload['capability']} using {payload['tool']} "
+            "(backend call).")
+
+
+def cmd_linkedin(args) -> int:
+    settings, db = _db()
+    if args.action == "status":
+        data = linkedin_mcp.status(db)
+        emit(data, args.json, human=linkedin_mcp.human_report(data))
+        return EXIT_OK
+    if args.action == "backend-status":
+        detail = linkedin_backend.status(db)
+        lines = [
+            "Backend: " + linkedin_backend.human_line(detail),
+            "Key: " + (detail["key_source"] or "not set"),
+            "Account: " + (detail["account_id"] or "—"),
+            f"Read tools allowed: {detail['read_tools']}",
+        ]
+        if detail.get("last_error"):
+            lines.append("Last error: " + detail["last_error"])
+        emit(detail, args.json, human="\n".join(lines))
+        return EXIT_OK
+    if args.action == "backend-connect":
+        try:
+            result = linkedin_backend.connect(db, account_id=args.account_id)
+        except linkedin_backend.BackendError as exc:
+            linkedin_backend.record_error(db, str(exc))
+            raise CLIError(str(exc)) from exc
+        note = _record_backend_live_test(db, result["live_test"])
+        emit(result, args.json, human="\n".join([
+            f"Backend connected via {result['transport']} (read-only).",
+            "Account: " + (result["account_id"] or "workspace (MCP consumer key)"),
+            "Identity: " + str(result["identity"].get("name") or "verified"),
+            note,
+        ]))
+        return EXIT_OK
+    if args.action == "backend-test":
+        try:
+            result = linkedin_backend.probe(db)
+        except linkedin_backend.BackendError as exc:
+            linkedin_backend.record_error(db, str(exc))
+            raise CLIError(str(exc)) from exc
+        note = _record_backend_live_test(db, result["live_test"])
+        emit(result, args.json, human="\n".join([
+            "Backend profile read ok.",
+            "Fields: " + (", ".join(result["fields"]) or "none"),
+            note,
+        ]))
+        return EXIT_OK
+    if args.action == "record-connection":
+        try:
+            payload = linkedin_mcp.load_payload(args.file)
+            result = linkedin_mcp.record_connection(db, payload, confirm=args.confirm)
+        except linkedin_mcp.LinkedInError as exc:
+            raise CLIError(str(exc)) from exc
+        emit(result, args.json, human="\n".join([
+            "Connection record stored.",
+            "Composio authenticated: " + ("yes" if result["composio_authenticated"] else "no"),
+            "LinkedIn authorized: " + ("yes" if result["linkedin_authorized"] else "no"),
+            "Identity verified: " + ("yes" if result["identity_verified"] else "no"),
+            "Redacted secret fields: " + (", ".join(result["redacted"]) or "none"),
+        ]))
+        return EXIT_OK
+    if args.action == "record-catalog":
+        try:
+            payload = linkedin_mcp.load_payload(args.file)
+            result = linkedin_mcp.record_catalog(db, payload, confirm=args.confirm)
+        except linkedin_mcp.LinkedInError as exc:
+            raise CLIError(str(exc)) from exc
+        counts = result["counts"]
+        emit(result, args.json, human="\n".join([
+            f"Tool catalogue stored: {result['tools']} tools "
+            f"({counts['read']} read, {counts['write']} write, {counts['unknown']} unknown).",
+            "Read: " + (", ".join(result["read_slugs"]) or "none"),
+            "Write (never called by CareerPilot): " + (", ".join(result["write_slugs"]) or "none"),
+            "Redacted secret fields: " + (", ".join(result["redacted"]) or "none"),
+        ]))
+        return EXIT_OK
+    if args.action == "record-live-test":
+        try:
+            payload = linkedin_mcp.load_payload(args.file)
+            result = linkedin_mcp.record_live_test(db, payload, confirm=args.confirm)
+        except linkedin_mcp.LinkedInError as exc:
+            raise CLIError(str(exc)) from exc
+        emit(result, args.json, human="\n".join([
+            f"Live test stored for {result['capability']} using {result['tool']}: "
+            f"{'ok' if result['ok'] else 'failed'}.",
+            "Evidence: " + result["evidence"],
+        ]))
+        return EXIT_OK
+    if args.action == "import-post":
+        if args.file:
+            path = Path(args.file).expanduser()
+            if not path.is_file():
+                raise CLIError(f"post file not found: {path}")
+            text = path.read_text(encoding="utf-8")
+        else:
+            text = args.text or ""
+        if not text.strip():
+            raise CLIError("Provide the post text with --text or --file.")
+        if args.confirm != "IMPORT":
+            raise CLIError("Type IMPORT after reviewing the post text.")
+        try:
+            post = hiring_posts.parse_post(text, settings=settings, source_url=args.url)
+            result = hiring_posts.record_post(
+                db, settings, post, actor="linkedin-agent", source_platform="linkedin")
+        except ValueError as exc:
+            raise CLIError(str(exc)) from exc
+        route = result.get("application_route")
+        emit(result, args.json, human="\n".join([
+            f"Recorded {result['job_id']} ({result['action']}).",
+            f"Title: {post.title or '— (not stated)'} | Company: {post.company or '— (not stated)'}",
+            f"Application email: {(route or {}).get('email', '— (none published)')}",
+            "Next: careerpilot jobs analyze --limit 1",
+        ]))
+        return EXIT_OK
+    if args.action == "import-job":
+        from .models import DiscoveredJob
+
+        description = args.text or ""
+        if args.description_file:
+            path = Path(args.description_file).expanduser()
+            if not path.is_file():
+                raise CLIError(f"description file not found: {path}")
+            description = path.read_text(encoding="utf-8")
+        if not args.title or not args.company:
+            raise CLIError("A LinkedIn job needs --title and --company; facts are never guessed.")
+        digest = hashlib.sha256(
+            f"{args.url or args.title}|{args.company}".encode("utf-8")).hexdigest()[:16]
+        url = args.url or f"manual://linkedin/{digest}"
+        raw = DiscoveredJob(
+            source_platform="linkedin",
+            source_url=url,
+            official_url=args.url,
+            application_url=args.url,
+            title=args.title,
+            company_name=args.company,
+            location=args.location or "",
+            description=description,
+            employment_type=args.employment_type or "",
+        )
+        normalized = normalize_job(raw, preferences=candidate_preferences(db),
+                                   source_platform="linkedin")
+        normalized.company_id = ensure_company(db, normalized.company_name)
+        outcome = store_job(db, normalized)
+        save_requirements(db, outcome["job_id"],
+                          extract_requirements(normalized.description, normalized.title))
+        emit(outcome, args.json, human="\n".join([
+            f"Stored {outcome['job_id']} ({outcome['action']}): "
+            f"{args.title} at {args.company}.",
+            f"Source URL: {url}",
+            "CareerPilot did not fetch LinkedIn; this record comes from you or the agent.",
+        ]))
+        return EXIT_OK
+    raise CLIError(f"unknown linkedin action: {args.action}")
+
+
 def cmd_gmail(args) -> int:
     settings, db = _db()
     if args.action == "status":
@@ -1109,9 +1454,25 @@ def cmd_gmail(args) -> int:
                  f"Checked {result['messages']} alert message(s); {result['new_messages']} new.",
                  f"Imported {len(result['imported'])} ATS job(s).",
                  f"Parsed {len(result.get('parsed_jobs') or [])} portal alert job(s).",
+                 f"Ready to import: {len(result.get('deferred_imports') or [])}"
+                 + (" (not stored in a dry run)" if result["dry_run"] else ""),
                  f"Manual actions: {len(result['manual_actions'])}"
                  + (" (dry run)" if result["dry_run"] else ""),
              ]))
+        return EXIT_OK
+    if args.action == "naukri-status":
+        from .gmail.naukri_status import sync_status
+
+        result = sync_status(db, settings, query=args.query, limit=args.limit,
+                             dry_run=args.dry_run)
+        emit(result, args.json, human="\n".join([
+            f"Checked {result['messages']} Naukri message(s); {result['new_messages']} new.",
+            f"Application updates: {len(result['updated'])}"
+            + (" (dry run)" if result["dry_run"] else ""),
+            f"Already applied: {len(result['duplicates'])}",
+            f"Not application evidence: {len(result['ignored'])}",
+            f"Unmatched to a stored application: {len(result['unmatched'])}",
+        ]))
         return EXIT_OK
     if args.action == "verify":
         from .gmail.verify import verify as verify_gmail
@@ -1421,7 +1782,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = p.add_subparsers(dest="action", required=True)
     q = sp.add_parser("scan"); q.add_argument("--limit", type=int); q.add_argument("--dry-run", action="store_true")
     _add_json_flag(q); q.set_defaults(fn=cmd_jobs)
-    q = sp.add_parser("analyze"); q.add_argument("--limit", type=int, default=100); q.add_argument("--force", action="store_true"); q.add_argument("--refresh-profile", action="store_true")
+    q = sp.add_parser("analyze"); q.add_argument("--limit", type=int, default=100)
+    q.add_argument("--job-id", action="append", help="Analyse only this job (repeatable)")
+    q.add_argument("--force", action="store_true")
+    q.add_argument("--refresh-profile", action="store_true")
     _add_json_flag(q); q.set_defaults(fn=cmd_jobs)
     q = sp.add_parser("list"); q.add_argument("--status"); q.add_argument("--company"); q.add_argument("--location")
     q.add_argument("--source"); q.add_argument("--text"); q.add_argument("--limit", type=int, default=50)
@@ -1441,6 +1805,8 @@ def build_parser() -> argparse.ArgumentParser:
     q = sp.add_parser("show"); q.add_argument("job_id"); _add_json_flag(q); q.set_defaults(fn=cmd_jobs)
     q = sp.add_parser("shortlist"); q.add_argument("job_id"); q.add_argument("--notes"); q.set_defaults(fn=cmd_jobs)
     q = sp.add_parser("import"); q.add_argument("--url"); q.add_argument("--file"); q.set_defaults(fn=cmd_jobs)
+    q = sp.add_parser("update"); q.add_argument("job_id"); q.add_argument("--file", required=True)
+    _add_json_flag(q); q.set_defaults(fn=cmd_jobs)
 
     p = sub.add_parser("companies", help="Company registry and research")
     sp = p.add_subparsers(dest="action", required=True)
@@ -1471,6 +1837,89 @@ def build_parser() -> argparse.ArgumentParser:
     q = sp.add_parser("followup"); q.add_argument("application_id"); q.add_argument("date"); q.add_argument("--note"); q.set_defaults(fn=cmd_applications)
     q = sp.add_parser("kanban"); q.set_defaults(fn=cmd_applications)
     q = sp.add_parser("stats"); q.add_argument("--days", type=int, default=7); q.set_defaults(fn=cmd_applications)
+
+    p = sub.add_parser("naukri", help="Naukri account integration (official pages, imports, Easy Apply prep)")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("status"); _add_json_flag(q); q.set_defaults(fn=cmd_naukri)
+    q = sp.add_parser("open", help="Open an official Naukri page in your browser")
+    q.add_argument("target", nargs="?", default="account",
+                   choices=sorted(naukri_workflow.OFFICIAL_PAGES))
+    q.add_argument("--url", help="Open this exact official URL instead")
+    _add_json_flag(q); q.set_defaults(fn=cmd_naukri)
+    q = sp.add_parser("import-profile", help="Import a profile export you saved yourself")
+    q.add_argument("--file", required=True)
+    q.add_argument("--confirm", required=True, help="Type IMPORT after reviewing the file")
+    _add_json_flag(q); q.set_defaults(fn=cmd_naukri)
+    q = sp.add_parser("import-applications", help="Import your application history export")
+    q.add_argument("--file", required=True)
+    q.add_argument("--confirm", required=True, help="Type IMPORT after reviewing the file")
+    q.add_argument("--dry-run", action="store_true")
+    q.add_argument("--assume-applied", action="store_true",
+                   help="Treat rows with no status or applied date as applied (applied-jobs export)")
+    _add_json_flag(q); q.set_defaults(fn=cmd_naukri)
+    q = sp.add_parser("jd", help="Import the full job description you saved")
+    q.add_argument("--job-id", help="CareerPilot job id")
+    q.add_argument("--job-ref", help="Naukri source job id")
+    q.add_argument("--file", help="Text, HTML or PDF the candidate supplied")
+    q.add_argument("--text", help="Or paste the description directly")
+    q.add_argument("--url", help="Official posting URL, when the document names it")
+    q.add_argument("--confirm", required=True, help="Type IMPORT after reviewing the text")
+    _add_json_flag(q); q.set_defaults(fn=cmd_naukri)
+    q = sp.add_parser("prepare", help="Prepare an Apply/Easy Apply package for manual submission")
+    q.add_argument("job_id")
+    q.add_argument("--resume", action="store_true", help="Also prepare the Resume Harness packet")
+    _add_json_flag(q); q.set_defaults(fn=cmd_naukri)
+    q = sp.add_parser("record", help="Record the outcome you completed on Naukri")
+    q.add_argument("application_id")
+    q.add_argument("--status", required=True, choices=STATUSES)
+    q.add_argument("--evidence", help="Submission/confirmation evidence (required for APPLIED)")
+    q.add_argument("--note")
+    _add_json_flag(q); q.set_defaults(fn=cmd_naukri)
+
+    p = sub.add_parser("linkedin", help="LinkedIn via Composio MCP (read-only, agent-assisted)")
+    sp = p.add_subparsers(dest="action", required=True)
+    q = sp.add_parser("status", help="Composio MCP, OAuth, identity and capability states")
+    _add_json_flag(q); q.set_defaults(fn=cmd_linkedin)
+    q = sp.add_parser("backend-status",
+                      help="Python backend link (Composio REST API, read-only)")
+    _add_json_flag(q); q.set_defaults(fn=cmd_linkedin)
+    q = sp.add_parser("backend-connect",
+                      help="Verify the backend with the Composio API key")
+    q.add_argument("--account-id", help="Connected account id; auto-detected when omitted")
+    _add_json_flag(q); q.set_defaults(fn=cmd_linkedin)
+    q = sp.add_parser("backend-test",
+                      help="Read the profile through the backend (one real call)")
+    _add_json_flag(q); q.set_defaults(fn=cmd_linkedin)
+    q = sp.add_parser("record-connection",
+                      help="Store the connection facts the agent verified")
+    q.add_argument("--file", required=True)
+    q.add_argument("--confirm", required=True, help="Type RECORD after reviewing the payload")
+    _add_json_flag(q); q.set_defaults(fn=cmd_linkedin)
+    q = sp.add_parser("record-catalog",
+                      help="Store the real tool catalogue with read/write classifications")
+    q.add_argument("--file", required=True)
+    q.add_argument("--confirm", required=True, help="Type RECORD after reviewing the payload")
+    _add_json_flag(q); q.set_defaults(fn=cmd_linkedin)
+    q = sp.add_parser("record-live-test",
+                      help="Store one successful, authorized read call")
+    q.add_argument("--file", required=True)
+    q.add_argument("--confirm", required=True, help="Type RECORD after reviewing the payload")
+    _add_json_flag(q); q.set_defaults(fn=cmd_linkedin)
+    q = sp.add_parser("import-post", help="Import a hiring post you supplied")
+    q.add_argument("--file")
+    q.add_argument("--text")
+    q.add_argument("--url", help="Public post URL, when you have it")
+    q.add_argument("--confirm", required=True, help="Type IMPORT after reviewing the post")
+    _add_json_flag(q); q.set_defaults(fn=cmd_linkedin)
+    q = sp.add_parser("import-job", help="Record a LinkedIn job you supplied")
+    q.add_argument("--url")
+    q.add_argument("--title", required=True)
+    q.add_argument("--company", required=True)
+    q.add_argument("--location")
+    q.add_argument("--employment-type")
+    q.add_argument("--description-file", help="Text/HTML you saved yourself")
+    q.add_argument("--text", help="Or paste the description")
+    _add_json_flag(q); q.set_defaults(fn=cmd_linkedin)
 
     p = sub.add_parser("resume", help="Resume Harness handoff")
     sp = p.add_subparsers(dest="action", required=True)
@@ -1527,14 +1976,18 @@ def build_parser() -> argparse.ArgumentParser:
     qq.add_argument("--confirm", help="Required phrase for rule-based mode")
     _add_json_flag(qq)
     qq.set_defaults(fn=cmd_apply)
-    q = sp.add_parser("check"); q.add_argument("job_id"); _add_json_flag(q); q.set_defaults(fn=cmd_apply)
+    q = sp.add_parser("check"); q.add_argument("job_id"); q.add_argument("--strict", action="store_true")
+    _add_json_flag(q); q.set_defaults(fn=cmd_apply)
     q = sp.add_parser("prepare"); q.add_argument("job_id"); _add_json_flag(q); q.set_defaults(fn=cmd_apply)
     q = sp.add_parser("approve"); q.add_argument("application_id"); q.add_argument("--confirm", required=True)
     _add_json_flag(q); q.set_defaults(fn=cmd_apply)
     q = sp.add_parser("send"); q.add_argument("application_id"); q.add_argument("--confirm", required=True)
     q.add_argument("--provider", choices=list(EMAIL_PROVIDERS)); _add_json_flag(q)
     q.set_defaults(fn=cmd_apply)
-    q = sp.add_parser("run", help="Rule-based queue run"); q.add_argument("--confirm", required=True)
+    q = sp.add_parser("run", help="Rule-based queue run")
+    q.add_argument("--confirm")
+    q.add_argument("--dry-run", action="store_true",
+                   help="Report what would be sent; never prepares or sends")
     _add_json_flag(q); q.set_defaults(fn=cmd_apply)
 
     p = sub.add_parser("email-routes", help="Published application email extraction")
@@ -1572,8 +2025,13 @@ def build_parser() -> argparse.ArgumentParser:
     q = sp.add_parser("sync"); q.add_argument("--limit", type=int, default=25); _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
     q = sp.add_parser("alerts", help="Ingest job-alert emails (read-only)"); q.add_argument("--limit", type=int, default=20)
     q.add_argument("--query"); q.add_argument("--dry-run", action="store_true")
-    q.add_argument("--max-imports", type=int, default=5,
-                   help="Jobs stored per run (default 5; raise it for a one-off backfill)")
+    q.add_argument("--max-imports", type=int, default=25,
+                   help="New jobs stored per message (default 25; duplicates never count)")
+    _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
+    q = sp.add_parser("naukri-status", help="Apply Naukri application notifications (read-only)")
+    q.add_argument("--limit", type=int, default=25)
+    q.add_argument("--query")
+    q.add_argument("--dry-run", action="store_true")
     _add_json_flag(q); q.set_defaults(fn=cmd_gmail)
     q = sp.add_parser("verify", help="Check read and send capability without sending")
     _add_json_flag(q); q.set_defaults(fn=cmd_gmail)

@@ -16,7 +16,7 @@ careerpilot connections
 careerpilot jobs scan --limit 20          # Greenhouse / Lever / Ashby / career pages / feeds
 careerpilot jobs list
 careerpilot applications list
-careerpilot schedule run --dry-run        # already executed once, 0 failures
+careerpilot scheduler run --dry-run       # already executed, 23 sources, 0 failures
 ```
 
 Discovery, matching, job analysis, company research, application preparation,
@@ -24,9 +24,15 @@ tracking, interview prep, skill gaps, reports and the dashboard all run today.
 
 ---
 
-## 1. Gmail — highest impact
+## 1. Gmail — connected and verified (sending authorised, nothing sent)
 
-**Why:** unlocks job-alert ingestion, reply sync and application email.
+Done on 2026-11-18: OAuth client stored privately, account connected, both
+scopes granted, read path live-tested with a dry-run alert search, and
+`CAREERPILOT_GMAIL_SEND_ENABLED=true` set. Application policy was switched to
+`rule_based` on the candidate's explicit authorization; strict gates still apply
+and no email has been sent.
+
+Steps kept for a future re-connect:
 
 1. Open https://console.cloud.google.com/ and pick your project
    (`careerpilot-ai-515016` if you still use it).
@@ -61,17 +67,14 @@ tracking, interview prep, skill gaps, reports and the dashboard all run today.
 
    ```bash
    careerpilot gmail status          # Connected: yes
-   careerpilot gmail verify          # Read: yes
+   careerpilot gmail verify          # Read: yes, Send capability: yes
    careerpilot gmail alerts --dry-run
    ```
 
-9. Only when you want sending:
-
-   ```
-   CAREERPILOT_GMAIL_SEND_ENABLED=true
-   ```
-
-   then `careerpilot gmail verify` must show `Send capability: yes`.
+9. The send flag is already on. Sending still needs an approved draft and an
+   explicit provider selection (`careerpilot outreach send <draft> --provider gmail_api --confirm SEND`).
+   A live send test has **not** been performed; it needs a test address you
+   supply.
 
 **Limitation to know:** while the consent screen is in *Testing*, Google expires
 refresh tokens after 7 days. Re-run `careerpilot gmail connect` when
@@ -99,24 +102,88 @@ path.
 **Verify:** `careerpilot connections` shows Gmail connected and the portal rows
 report imported job counts.
 
+### Naukri account functions (no login or password stored)
+
+Naukri has no candidate API or documented export endpoint. These commands work
+only with pages you open yourself and files you save yourself:
+
+```bash
+careerpilot naukri status                     # what is supported, what is stored
+careerpilot naukri open account               # opens naukri.com in your browser
+# save your profile / applied-jobs page yourself, then:
+careerpilot naukri import-profile --file ~/Downloads/naukri-profile.json --confirm IMPORT
+careerpilot naukri import-applications --file ~/Downloads/applied.csv --confirm IMPORT
+careerpilot naukri jd --job-id JOB_ID --file ~/Downloads/job-description.txt --confirm IMPORT
+careerpilot gmail naukri-status --dry-run     # see what status mail would change
+careerpilot gmail naukri-status
+careerpilot naukri prepare JOB_ID             # Apply/Easy Apply package; you submit
+```
+
+`naukri prepare` prints the official URL and keeps the tailored resume and
+truthful answers with the application. CareerPilot never submits the form; after
+you submit, record it with
+`careerpilot naukri record APPLICATION_ID --status APPLIED --evidence "what Naukri showed you"`.
+
 Instahyre, Cutshort, iimjobs, Apna and Wellfound have no alert feed here: paste
 a posting URL into the dashboard or run
-`careerpilot jobs add --url "<posting url>"`.
+`careerpilot jobs import --url "<posting url>"`.
 
 ---
 
-## 3. LinkedIn hiring posts — optional, no setup
+## 3. LinkedIn — Composio MCP, read-only and agent-assisted
 
-When you see a useful hiring post, either copy its URL or the text:
+**Already done:** the `composio` remote MCP server is configured globally in
+`~/.config/opencode/opencode.json` and authenticated in OpenCode
+(`opencode mcp list` shows `✓ composio connected`). LinkedIn OAuth was approved
+on 2026-11-18, the account was verified with `LINKEDIN_WHO_AM_I`, and the profile
+was read with `LINKEDIN_GET_MY_INFO`.
+
+**Python backend — done (2026-11-18):** connected with the workspace consumer
+key from **Settings → Sessions & API Key**, saved at
+`~/.config/careerpilot/composio_api_key` (`0600`). The workspace key (`ck_...`)
+speaks the MCP endpoint; a project key (`ak_...`) would use the REST API. Both
+paths are read-only and allow-listed. Verify any time with:
 
 ```bash
-careerpilot posts parse --text "<paste the post>"
-careerpilot posts import --url "<post url>"
+careerpilot linkedin backend-status
+careerpilot linkedin backend-connect   # re-verify with LINKEDIN_WHO_AM_I
+careerpilot linkedin backend-test      # one real profile read
+```
+
+The key is never stored in the database or printed. Do not put it in
+`opencode.json`.
+
+```bash
+careerpilot linkedin status
+```
+
+**Still blocked, and why:**
+
+| Row | State | What unblocks it |
+| --- | --- | --- |
+| Post retrieval | BLOCKED | `LINKEDIN_GET_POST_CONTENT` returns `403 Forbidden`; LinkedIn limits member-post reads to approved partners. Nothing you can grant in Composio fixes this today |
+| Job discovery / Job details | BLOCKED | The separate `job_search` instant account is out of credits. Add credits at `https://dashboard.composio.dev/~/org/connect/team/budget?add-funds=true` (~$0.0002 per call) or connect your own RapidAPI account |
+| Recruiter messaging | NOT_AVAILABLE | No messaging tool exists; sending is never automated |
+| Application submission | NOT_AVAILABLE | No application tool exists; you submit on LinkedIn |
+
+**What is genuinely available:** identity and member/company profile reads,
+reactions, media metadata and Marketing API lookups. **What is not:** job
+search, job details, messaging and application submission. The LinkedIn toolkit
+has no such tools, so nothing is invented.
+
+Use LinkedIn for job discovery through alert email and links you supply:
+
+```bash
+careerpilot gmail alerts
+careerpilot linkedin import-post --file post.txt --confirm IMPORT
+careerpilot linkedin import-job --url "<job URL>" --title "<title>" \
+  --company "<company>" --description-file jd.txt
 careerpilot email-routes show <job-id>
 ```
 
 An address is only used when the post explicitly asks for applications at that
-address. CareerPilot never guesses one.
+address. CareerPilot never guesses one, never fetches LinkedIn, never posts,
+comments, messages or applies. Details: `docs/LINKEDIN_COMPOSIO.md`.
 
 ---
 
@@ -201,29 +268,31 @@ at 08:30 Asia/Kolkata. To stop it: `careerpilot scheduler disable --confirm "DIS
 
 ---
 
-## 7. Rule-based application email — only if you want it
+## 7. Rule-based application email — enabled on 2026-11-18
 
-The default is `APPROVAL_REQUIRED`; every email needs your approval. Automatic
-sending stays off until you type the exact phrase:
+Mode is now `rule_based` with `enabled=true`, `min_score=70`, `daily_limit=10`,
+`require_published_email=true`, families `offsec, web_api, network_security,
+ai_security, general_cyber, soc`, signature `Ankit Patidar`.
 
-```bash
-careerpilot apply policy set --mode rule_based_auto_application_email \
-  --confirm "ENABLE RULE-BASED APPLICATION EMAIL"
-```
+That means no individual approval is needed for an application that passes every
+strict gate. The gates are not optional: live and recently verified posting, a
+real (non-alert) job description, a JD-derived score, a published address on the
+employer domain, no prior application or recent contact, and a tailored resume
+PDF that exists and is readable. Anything that fails stays in the manual review
+queue.
 
-Even then, mail is only sent when the posting explicitly publishes an
-application address and every gate passes (verified job, verified address,
-matching resume, truth check, duplicate check, daily limit). Review the policy
-first:
+Inspect current behaviour without sending:
 
 ```bash
 careerpilot apply policy show
+careerpilot apply run --dry-run
+careerpilot apply check <job-id> --strict
 ```
 
 Return to approval mode any time:
 
 ```bash
-careerpilot apply policy set --mode approval_required --confirm "SET APPROVAL REQUIRED"
+careerpilot apply policy set --mode approval_required --disable
 ```
 
 ---
