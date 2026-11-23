@@ -399,3 +399,19 @@ class TestQueueSends:
         draft = db.one("SELECT status FROM outreach_draft WHERE application_id = ?",
                        (application["id"],))
         assert draft["status"] == "sent"
+
+
+class TestApplyOne:
+    def test_requires_rule_based_policy(self, db, settings, job):
+        with pytest.raises(ValueError, match="rule_based"):
+            workflow.apply_one(db, settings, job, confirm="SEND")
+
+    def test_blocked_job_reports_gates_and_sends_nothing(self, db, settings, job):
+        workflow.set_policy(db, {"mode": "rule_based", "enabled": True,
+                                 "allowed_families": ["offsec"],
+                                 "signature_name": "Test Candidate"},
+                            confirm=workflow.AUTO_ENABLE_PHRASE)
+        result = workflow.apply_one(db, settings, job, confirm="SEND")
+        assert result["sent"] is False
+        assert "full_jd" in result["blocking"]
+        assert db.scalar("SELECT COUNT(*) FROM application") == 0

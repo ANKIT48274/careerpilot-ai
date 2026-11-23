@@ -1402,12 +1402,26 @@ def cmd_linkedin(args) -> int:
         except ValueError as exc:
             raise CLIError(str(exc)) from exc
         route = result.get("application_route")
-        emit(result, args.json, human="\n".join([
+        lines = [
             f"Recorded {result['job_id']} ({result['action']}).",
             f"Title: {post.title or '— (not stated)'} | Company: {post.company or '— (not stated)'}",
             f"Application email: {(route or {}).get('email', '— (none published)')}",
-            "Next: careerpilot jobs analyze --limit 1",
-        ]))
+        ]
+        if getattr(args, "apply", False):
+            from .matching import analyze_jobs
+
+            analyze_jobs(db, settings, limit=1, force=True, job_ids=[result["job_id"]])
+            outcome = apply_workflow.apply_one(db, settings, result["job_id"], confirm="SEND")
+            result["apply"] = outcome
+            if outcome.get("sent"):
+                to = (outcome.get("application") or {}).get("application_email") or "the published address"
+                lines.append(f"Application sent to {to} "
+                             f"(message {outcome.get('message_id')}).")
+            else:
+                lines.append("Not sent — blocked: " + ", ".join(outcome.get("blocking") or []))
+        else:
+            lines.append("Next: careerpilot jobs analyze --job-id " + result["job_id"])
+        emit(result, args.json, human="\n".join(lines))
         return EXIT_OK
     if args.action == "import-job":
         from .models import DiscoveredJob
@@ -1952,6 +1966,8 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--text")
     q.add_argument("--url", help="Public post URL, when you have it")
     q.add_argument("--confirm", required=True, help="Type IMPORT after reviewing the post")
+    q.add_argument("--apply", action="store_true",
+                   help="Analyse and send the application now if every gate passes")
     _add_json_flag(q); q.set_defaults(fn=cmd_linkedin)
     q = sp.add_parser("import-job", help="Record a LinkedIn job you supplied")
     q.add_argument("--url")

@@ -572,6 +572,39 @@ def send(db: Database, settings, application_id: str, *, confirm: str,
     }
 
 
+def apply_one(db: Database, settings, job_id: str, *, confirm: str) -> dict[str, Any]:
+    """Prepare, approve and send one job under the active rule-based policy.
+
+    Used when a single posting is supplied directly (for example an imported
+    hiring post) instead of waiting for the next queue run.
+    """
+    if confirm != "SEND":
+        raise ValueError("Sending requires confirm='SEND'.")
+    policy = get_policy(db)
+    if policy["mode"] != "rule_based" or not policy.get("enabled"):
+        raise ValueError("apply_one requires an enabled rule_based policy.")
+    decision = evaluate(db, settings, job_id, strict=True)
+    if not decision["eligible"]:
+        return {"sent": False, "job_id": job_id,
+                "blocking": decision["blocking_failures"]}
+    prepared = prepare(db, settings, job_id)
+    if not prepared.get("prepared"):
+        return {"sent": False, "job_id": job_id,
+                "blocking": [prepared.get("reason")]}
+    app_id = prepared["application"]["id"]
+    attachment, reason = attach_library_resume(
+        db, settings, prepared["application"], decision.get("family"))
+    if attachment is None:
+        return {"sent": False, "job_id": job_id, "blocking": [f"resume: {reason}"]}
+    approve_draft(db, prepared["draft"]["id"], approver="rule_based_policy",
+                  confirm="APPROVE")
+    transition(db, app_id, "USER_APPROVED",
+               note="Rule-based policy approved the prepared application.")
+    outcome = send(db, settings, app_id, confirm="SEND", queue=True,
+                   attachment_path=attachment)
+    return {"sent": True, "job_id": job_id, "application_id": app_id, **outcome}
+
+
 def queue(db: Database, settings, *, confirm: str | None = None,
           dry_run: bool = False) -> dict[str, Any]:
     """Rule-based queue: evaluate eligible jobs, prepare, approve and send them.

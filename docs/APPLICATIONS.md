@@ -196,3 +196,17 @@ careerpilot email-routes show JOB_ID
 
 Step 2 is what makes a fully automatic send possible; an unapproved draft is
 refused by `send`, so a queue that skipped it sent nothing.
+
+
+### One posting, one command
+
+When you paste a hiring post, the import can carry the application through in
+the same command:
+
+```bash
+careerpilot linkedin import-post --file post.txt --confirm IMPORT --apply
+```
+
+`--apply` analyses the new job, evaluates the strict gates and, only if every
+one passes, prepares, approves and sends the email with the library resume. When
+a gate blocks it, the command says which one and sends nothing.
