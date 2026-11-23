@@ -70,6 +70,15 @@ is a documented, read-only CLI projection plus a manual job-packet handoff.
 - No invented facts: missing salary, dates, experience, or contact details stay
   missing or are reported as gaps.
 
+## See it run
+
+[![Offline demo](docs/demo/poster.png)](docs/demo/careerpilot-demo.mp4)
+
+[▶ Watch the 30-second offline demo (MP4)](docs/demo/careerpilot-demo.mp4) — a
+real terminal session in a throwaway data directory: init, environment check,
+sample import, job list, policy gates, schedule, daily digest. No account, no
+network, no real data. Regenerate it with `./scripts/record-demo.sh`.
+
 ## Requirements
 
 - Linux (developed and tested on Linux)
@@ -80,23 +89,26 @@ is a documented, read-only CLI projection plus a manual job-packet handoff.
 ## Quick start
 
 ```bash
-cd ~/careerpilot-ai
+git clone https://github.com/ANKIT48274/careerpilot-ai.git
+cd careerpilot-ai
 
-# Creates .env with generated secrets, initialises the private data directory,
-# and runs the environment check.
-./scripts/bootstrap.sh
+# One command: .venv, dependencies, .env with generated secrets, database,
+# environment check. Add --browser to install Playwright + Chromium for ATS
+# form filling.
+./install.sh
 
-# Check everything, then inspect state.
-python3 scripts/careerpilot doctor
-python3 scripts/careerpilot status
+# From here the `careerpilot` command is on the venv path.
+. .venv/bin/activate
+careerpilot doctor
+careerpilot status
 
 # Discover and analyse jobs.
-python3 scripts/careerpilot sources test
-python3 scripts/careerpilot jobs scan --limit 100
-python3 scripts/careerpilot jobs analyze
+careerpilot sources test
+careerpilot jobs scan --limit 100
+careerpilot jobs analyze
 
 # Inspect the best matches.
-python3 scripts/careerpilot jobs list --order match --min-score 55
+careerpilot jobs list --order match --min-score 55
 
 # Start the local dashboard (reads the password from .env).
 ./scripts/run-dashboard

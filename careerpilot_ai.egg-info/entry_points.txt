@@ -1,0 +1,2 @@
+[console_scripts]
+careerpilot = careerpilot.cli:main

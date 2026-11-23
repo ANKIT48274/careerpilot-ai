@@ -16,7 +16,7 @@ root = Path(sys.argv[1]); data = sys.argv[2]
 env = root / ".env"
 env.write_text(
     "CAREERPILOT_DATA_DIR={data}\n"
-    "CAREERPILOT_DASHBOARD_USER=ankit\n"
+    "CAREERPILOT_DASHBOARD_USER={user}\n"
     "CAREERPILOT_DASHBOARD_PASSWORD={pw}\n"
     "CAREERPILOT_SESSION_SECRET={secret}\n"
     "CAREERPILOT_HOST=127.0.0.1\n"
@@ -25,6 +25,7 @@ env.write_text(
     "RESUME_HARNESS_PYTHON=python3\n"
     "RESUME_HARNESS_PERSON=\n".format(
         data=data,
+        user=__import__("os").environ.get("USER") or "careerpilot",
         pw=secrets.token_urlsafe(18),
         secret=secrets.token_urlsafe(32),
         rh=str(Path.home() / "resume-harness"),

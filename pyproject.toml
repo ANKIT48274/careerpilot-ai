@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "careerpilot-ai"
 version = "2.1.0"
@@ -27,3 +31,9 @@ careerpilot = "careerpilot.cli:main"
 [tool.pytest.ini_options]
 testpaths = ["tests", "integrations/resume_harness/tests"]
 addopts = "-q"
+
+[tool.setuptools.packages.find]
+include = ["careerpilot*", "integrations*"]
+
+[tool.setuptools.package-data]
+"careerpilot.web" = ["templates/*.html", "static/*"]

@@ -1,0 +1,22 @@
+Metadata-Version: 2.4
+Name: careerpilot-ai
+Version: 2.1.0
+Summary: Independent job discovery and career management platform with a controlled Resume Harness handoff.
+Requires-Python: >=3.10
+Requires-Dist: fastapi>=0.110
+Requires-Dist: uvicorn>=0.27
+Requires-Dist: jinja2>=3.1
+Requires-Dist: httpx>=0.27
+Requires-Dist: pyyaml>=6.0
+Requires-Dist: beautifulsoup4>=4.12
+Requires-Dist: lxml>=5.0
+Requires-Dist: feedparser>=6.0
+Requires-Dist: itsdangerous>=2.1
+Requires-Dist: passlib>=1.7
+Provides-Extra: dev
+Requires-Dist: pytest>=8.0; extra == "dev"
+Provides-Extra: gmail
+Requires-Dist: google-auth>=2.20; extra == "gmail"
+Requires-Dist: google-api-python-client>=2.100; extra == "gmail"
+Provides-Extra: browser
+Requires-Dist: playwright>=1.40; extra == "browser"

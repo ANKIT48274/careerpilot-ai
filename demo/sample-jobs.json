@@ -1,0 +1,32 @@
+[
+  {
+    "company_name": "Example Security Labs",
+    "title": "Junior Penetration Tester",
+    "location": "Indore, Madhya Pradesh, India",
+    "work_mode": "hybrid",
+    "employment_type": "full time",
+    "official_url": "https://example.com/careers/junior-penetration-tester",
+    "application_url": "https://example.com/careers/junior-penetration-tester/apply",
+    "description": "Junior penetration tester to support web application and network assessments. Work with Burp Suite, Nmap and Nuclei, write clear vulnerability reports, and assist VAPT engagements end to end. Experience with OWASP Top 10 is expected."
+  },
+  {
+    "company_name": "Example AI Systems",
+    "title": "AI Security Intern",
+    "location": "Remote (India)",
+    "work_mode": "remote",
+    "employment_type": "internship",
+    "official_url": "https://example.com/jobs/ai-security-intern",
+    "application_url": "https://example.com/jobs/ai-security-intern/apply",
+    "description": "Internship focused on LLM and AI application security: prompt injection testing, OWASP LLM Top 10 review, AI-assisted reconnaissance and security automation with Python."
+  },
+  {
+    "company_name": "Example Networks",
+    "title": "SOC Analyst L1",
+    "location": "Pune, Maharashtra, India",
+    "work_mode": "onsite",
+    "employment_type": "full time",
+    "official_url": "https://example.com/careers/soc-analyst-l1",
+    "application_url": "https://example.com/careers/soc-analyst-l1/apply",
+    "description": "Tier 1 monitoring role: alert triage, log analysis, SIEM dashboards, incident escalation. Night shift rotation. Networking and Linux fundamentals required."
+  }
+]

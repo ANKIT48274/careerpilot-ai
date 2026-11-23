@@ -2,6 +2,40 @@
 
 All notable changes to CareerPilot AI.
 
+## Unreleased — 2026-11-23
+
+Publish-ready: one-command install, a recorded demo, and a schedule that follows
+the machine instead of a fixed clock.
+
+### Added
+
+- **`./install.sh`.** Creates `.venv`, installs the package from `pyproject`,
+  writes `.env` with generated secrets, initialises the data directory and runs
+  `doctor`. `--browser` also installs Playwright and Chromium.
+- **`pyproject.toml` build metadata.** `setuptools` build backend, package
+  discovery for `careerpilot*` and `integrations*`, so `pip install -e .` works
+  and the `careerpilot` console script is installed.
+- **Offline demo.** `scripts/demo.sh` runs init, doctor, sample import, job list,
+  policy, schedule and digest against a throwaway data directory;
+  `scripts/record-demo.sh` records it to `docs/demo/careerpilot-demo.mp4` in an
+  X virtual framebuffer. `demo/sample-jobs.json` is the sample input.
+- **`docs/PROJECT_REPORT.md`.** Current pipeline, the manual class and the safety
+  gates, with the 2026-11-23 verification numbers.
+
+### Changed
+
+- **Scheduler runs when the machine is available.** `scheduler.mode:
+  when_available` (default) makes the timer tick hourly; the run starts on the
+  first tick at or after `last_success + scheduler.min_interval_hours` (24h), so
+  a laptop that was off at a fixed hour still catches up. The timer passes
+  `--respect-interval`; a hand-run `scheduler run` always runs immediately.
+  `mode: daily` keeps the old fixed-time behaviour. `status` reports `mode`,
+  `due_at` and an honest `next_run`.
+- The WhatsApp `mailto:` subject uses the stored contact name instead of a
+  hardcoded one; test fixtures use a placeholder number; resume paths in
+  `config/settings.yaml` are now `~/...`.
+- `scripts/bootstrap.sh` writes the current `$USER` as the dashboard username.
+
 ## 2.1.0 — 2026-11-18
 
 The Python backend now has a real, read-only LinkedIn link. MCP stays the
