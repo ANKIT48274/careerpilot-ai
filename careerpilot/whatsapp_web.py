@@ -34,6 +34,9 @@ MARKER_NAME = "careerpilot-whatsapp.json"
 WEB_URL = "https://web.whatsapp.com"
 MAX_TEXT = 60000
 
+CHUNK_CHARS = 2500
+CHUNK_LINES = 80
+
 COMPOSER = 'footer div[contenteditable="true"], div[aria-label="Type a message"]'
 CHAT_LIST = '#pane-side, div[aria-label="Chat list"]'
 NEW_CHAT = '[aria-label="New chat"]'
@@ -142,8 +145,116 @@ def _composer_ready(page, timeout_ms: int) -> bool:
         return False
 
 
+def _norm(text: str) -> str:
+    """Whitespace-insensitive form used to look for a message in the thread."""
+    return re.sub(r"\s+", "", text or "")
+
+
+LIST_MARK = re.compile(r"(?m)^\s*(?:\d+[.)]|[-•*])\s+")
+
+
+def _signature(text: str) -> str:
+    """Text without list markers, the way WhatsApp Web prints it.
+
+    WhatsApp renders a leading ``8.`` or ``-`` as a list marker and drops it from
+    the text nodes, so the marker is removed on both sides before comparing.
+    """
+    return _norm(LIST_MARK.sub("", text or ""))
+
+
+def _chunks(text: str, limit: int = CHUNK_CHARS,
+            max_lines: int = CHUNK_LINES) -> list[str]:
+    """Split a long message into parts WhatsApp Web can actually deliver.
+
+    A single very long paste is silently dropped, so the digest goes out as
+    several numbered parts. Splitting happens between blocks (a job entry or a
+    heading), never inside one, so a link is never cut in half.
+    """
+    text = (text or "").strip()
+    if not text:
+        return []
+    units: list[str] = []
+    for block in text.split("\n\n"):
+        block = block.strip("\n")
+        if not block.strip():
+            continue
+        if len(block) <= limit and block.count("\n") + 1 <= max_lines:
+            units.append(block)
+        else:  # a block that is itself too big: fall back to its lines
+            units.extend(block.split("\n"))
+    blocks: list[str] = []
+    for unit in units:
+        while len(unit) > limit:  # a single line longer than a whole part
+            blocks.append(unit[:limit])
+            unit = unit[limit:]
+        blocks.append(unit)
+    parts: list[str] = []
+    current: list[str] = []
+    size = lines = 0
+    for block in blocks:
+        block_lines = block.count("\n") + 1
+        extra = len(block) + (2 if current else 0)
+        if current and (size + extra > limit or lines + block_lines > max_lines):
+            parts.append("\n\n".join(current))
+            current, size, lines = [], 0, 0
+            extra = len(block)
+        current.append(block)
+        size += extra
+        lines += block_lines
+    if current:
+        parts.append("\n\n".join(current))
+    return parts
+
+
+def _send_part(page, body: str) -> None:
+    """Type one part and press send, falling back to the send button."""
+    composer = page.locator(COMPOSER).first
+    composer.click()
+    page.keyboard.insert_text(body)
+    page.wait_for_timeout(400)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(1500)
+    if (composer.text_content() or "").strip():
+        button = page.locator('button[aria-label="Send"], span[data-icon="send"]').first
+        if button.count():
+            button.click()
+            page.wait_for_timeout(1500)
+    if (composer.text_content() or "").strip():
+        raise WhatsAppWebError("message did not leave the composer")
+
+
+def _visible(page) -> str:
+    """Normalised text of the open conversation, scrolled to the newest message."""
+    page.evaluate(
+        "() => { const main = document.querySelector('#main');"
+        " const sc = main && [...main.querySelectorAll('div')]"
+        "   .find(d => d.scrollHeight > d.clientHeight + 200);"
+        " if (sc) sc.scrollTop = sc.scrollHeight; }")
+    page.wait_for_timeout(300)
+    return _signature(
+        page.evaluate("() => (document.querySelector('#main')?.innerText || '')"))
+
+
+def _verify_part(page, body: str, *, expect_len: int, timeout_ms: int = 20000) -> None:
+    """Wait until the sent part really appears in the thread.
+
+    The Web UI collapses a long bubble behind "Read more", so only the opening
+    of the part is checked. The ``(i/n)`` prefix makes that opening unique.
+    """
+    wanted = _signature(body)
+    head = wanted[:80]
+    deadline = datetime.now().timestamp() + timeout_ms / 1000
+    while datetime.now().timestamp() < deadline:
+        if head and head in _visible(page):
+            return
+        page.wait_for_timeout(700)
+    raise WhatsAppWebError(
+        f"part of the message was not found in the thread after sending "
+        f"({expect_len} characters) — it may have been dropped by WhatsApp")
+
+
 def send_text(text: str, *, headless: bool = True, timeout_s: int = 90) -> dict[str, Any]:
-    """Send one plain-text message to the configured number."""
+    """Send a plain-text message, split into verified parts when it is long."""
     number = configured_number()
     if not number:
         raise WhatsAppWebError(f"{NUMBER_FLAG} is not set")
@@ -152,6 +263,8 @@ def send_text(text: str, *, headless: bool = True, timeout_s: int = 90) -> dict[
         raise WhatsAppWebError("refusing to send an empty message")
     if len(body) > MAX_TEXT:
         body = body[:MAX_TEXT - 1] + "…"
+    parts = _chunks(body)
+    total = len(parts)
     if not _read_marker().get("logged_in"):
         raise WhatsAppWebError("no saved WhatsApp Web session; run: careerpilot notify whatsapp-web login")
 
@@ -180,25 +293,46 @@ def send_text(text: str, *, headless: bool = True, timeout_s: int = 90) -> dict[
             if not _composer_ready(page, 20000):
                 raise WhatsAppWebError("the chat opened but the message box did not appear")
 
-            composer = page.locator(COMPOSER).first
-            composer.click()
-            page.keyboard.insert_text(body)
-            page.wait_for_timeout(400)
-            page.keyboard.press("Enter")
-            page.wait_for_timeout(2500)
-            remaining = (composer.text_content() or "").strip()
-            if remaining:
-                button = page.locator('button[aria-label="Send"], span[data-icon="send"]').first
-                if button.count():
-                    button.click()
-                    page.wait_for_timeout(2000)
-                    remaining = (composer.text_content() or "").strip()
-            if remaining:
-                raise WhatsAppWebError("message did not leave the composer")
+            sent_chars = 0
+            for index, part in enumerate(parts, 1):
+                payload = part if total == 1 else f"({index}/{total})\n{part}"
+                _send_part(page, payload)
+                _verify_part(page, payload, expect_len=len(part))
+                sent_chars += len(part)
             _write_marker(logged_in=True, last_sent_at=now_iso(), last_number=mask(number))
-            return {"sent": True, "number": mask(number), "chars": len(body)}
+            return {"sent": True, "number": mask(number), "chars": sent_chars,
+                    "parts": total}
         finally:
             context.close()
+
+
+def _short_link(url: str) -> str:
+    """Drop tracking parameters so a pasted link stays short and still works."""
+    from urllib.parse import ParseResult, parse_qs, urlsplit, urlunsplit
+
+    try:
+        split: ParseResult = urlsplit(url or "")
+    except ValueError:
+        return url
+    if split.scheme not in ("http", "https") or not split.netloc:
+        return url
+    host = split.netloc.lower()
+    query = parse_qs(split.query)
+    rebuilt = urlunsplit((split.scheme, split.netloc, split.path, "", ""))
+    if "linkedin.com" in host:
+        match = re.search(r"/jobs/view/(\d+)", split.path)
+        if match:
+            return f"https://www.linkedin.com/jobs/view/{match.group(1)}"
+    if "indeed." in host:
+        jk = query.get("jk")
+        if jk:
+            return f"https://{split.netloc}/viewjob?jk={jk[0]}"
+    if "glassdoor." in host:  # the whole query is required for this partner link
+        return url
+    gh = query.get("gh_jid")
+    if gh:  # rubrik and cloudflare put the real job id in the query
+        return f"{rebuilt}?gh_jid={gh[0]}"
+    return rebuilt
 
 
 def _apply_link(row: dict[str, Any], email: str | None) -> str | None:
@@ -211,7 +345,7 @@ def _apply_link(row: dict[str, Any], email: str | None) -> str | None:
     for key in ("official_url", "application_url", "source_url"):
         value = str(row.get(key) or "").strip()
         if value.startswith(("http://", "https://")):
-            return value
+            return _short_link(value)
     return None
 
 
@@ -272,31 +406,47 @@ def digest_text(db: Database, settings, *, today: date | None = None) -> str:
         else:
             bare.append(entry)
 
-    def line(index: int, row: dict[str, Any], link: str | None, app: dict[str, Any]) -> str:
+    def entry(index: int, row: dict[str, Any], link: str | None,
+              app: dict[str, Any], *, email: str | None = None) -> str:
         score = row.get("score")
-        score_text = f" ({float(score):.0f})" if score is not None else ""
-        where = f" — {row['location']}" if row.get("location") else ""
-        fresh = " [naya]" if str(row.get("discovered_at") or "")[:10] == day else ""
-        status = f" [{app.get('status')}]" if app else ""
-        tail = f"\n   {link}" if link else ""
-        return f"{index}. {row['company_name']} — {row['title']}{score_text}{where}{fresh}{status}{tail}"
+        head = f"{index}) {row['company_name']} — {row['title']}"
+        if score is not None:
+            head += f" ({float(score):.0f})"
+        if row.get("location"):
+            head += f" — {row['location']}"
+        if str(row.get("discovered_at") or "")[:10] == day:
+            head += " [naya]"
+        if app:
+            head += f" [{app.get('status')}]"
+        if link:
+            return f"{head}\n{link}"
+        if email:  # already applied: show which address it went to
+            return f"{head}\n{email}"
+        return head
 
-    lines = [f"CareerPilot — {datetime.now().strftime('%d %b %Y')}",
-             f"Naye jobs: {new_jobs} | Active jobs: {len(rows)} | Aaj apply: {len(applied_today)}"]
+    blocks = [f"CareerPilot — {datetime.now().strftime('%a %d %b %Y')}",
+              f"Naye jobs: {new_jobs} | Active: {len(rows)}",
+              (f"Aaj ka kaam — auto ho gaya: {len(applied_today)} | "
+               f"tumhe email karna hai: {len(emailed)} | "
+               f"tumhe link kholna hai: {len(linked)}")]
     if applied_today:
-        lines += ["", f"AUTO-APPLY HUA ({len(applied_today)}):"]
-        lines += [line(i, r, l, a) for i, (r, l, a) in enumerate(applied_today, 1)]
+        blocks.append(f"AUTO-APPLY HO GAYA ({len(applied_today)}) — resume email se bhej diya:")
+        blocks += [entry(i, r, None, a, email=emails.get(r["id"]))
+                   for i, (r, _, a) in enumerate(applied_today, 1)]
     if emailed:
-        lines += ["", f"EMAIL SE APPLY KARO ({len(emailed)}) — link par click karke resume bhejo:"]
-        lines += [line(i, r, l, {}) for i, (r, l, _) in enumerate(emailed, 1)]
+        blocks.append((f"TUMHE EMAIL KARNA HAI ({len(emailed)}) — "
+                       f"neeche link tap karo, mail apne aap ban jayega:"))
+        blocks += [entry(i, r, l, {}, email=emails.get(r["id"]))
+                   for i, (r, l, _) in enumerate(emailed, 1)]
     if linked:
-        lines += ["", f"LINK SE APPLY KARO ({len(linked)}) — company/LinkedIn page:"]
-        lines += [line(i, r, l, {}) for i, (r, l, _) in enumerate(linked, 1)]
+        blocks.append((f"TUMHE LINK SE APPLY KARNA HAI ({len(linked)}) — "
+                       f"company ya LinkedIn page kholo aur apply karo:"))
+        blocks += [entry(i, r, l, {}) for i, (r, l, _) in enumerate(linked, 1)]
     if bare:
-        lines += ["", f"LINK NAHI MILA ({len(bare)}) — dashboard par search karo:"]
-        lines += [f"- {r['company_name']} — {r['title']}" for r, _, _ in bare]
-    lines += ["", "Dashboard: http://127.0.0.1:8765"]
-    text = "\n".join(lines)
+        blocks.append(f"LINK NAHI MILA ({len(bare)}) — dashboard par search karo:")
+        blocks += [f"• {r['company_name']} — {r['title']}" for r, _, _ in bare]
+    blocks.append("Dashboard: http://127.0.0.1:8765")
+    text = "\n\n".join(blocks)
     if len(text) > MAX_TEXT:
-        text = text[:MAX_TEXT - 40].rsplit("\n", 1)[0] + "\n... (poori list dashboard par)"
+        text = text[:MAX_TEXT - 40].rsplit("\n\n", 1)[0] + "\n\n... (poori list dashboard par)"
     return text

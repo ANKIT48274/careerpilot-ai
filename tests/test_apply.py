@@ -415,3 +415,17 @@ class TestApplyOne:
         assert result["sent"] is False
         assert "full_jd" in result["blocking"]
         assert db.scalar("SELECT COUNT(*) FROM application") == 0
+
+
+class TestFormAnswers:
+    def test_configured_answer_is_exposed(self, settings):
+        settings.settings["apply"] = {"answers": {"current_ctc": "1.5 lakh"}}
+        assert workflow.form_answers(settings) == {"current_ctc": "1.5 lakh"}
+
+    def test_missing_answer_is_absent_not_guessed(self, settings):
+        settings.settings["apply"] = {}
+        assert workflow.form_answers(settings) == {}
+
+    def test_blank_values_are_dropped(self, settings):
+        settings.settings["apply"] = {"answers": {"current_ctc": "  "}}
+        assert workflow.form_answers(settings) == {}

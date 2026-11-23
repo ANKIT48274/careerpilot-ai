@@ -256,6 +256,22 @@ def library_resume(settings, family: str | None) -> Path | None:
     return None
 
 
+def form_answers(settings) -> dict[str, str]:
+    """Truthful answers to recurring application questions, never guessed.
+
+    The candidate supplies each value in ``apply.answers`` (for example the
+    current CTC); anything not supplied is simply absent, so a form question
+    without an answer stays a question for the candidate.
+    """
+    raw = settings.get("apply.answers", {}) or {}
+    answers: dict[str, str] = {}
+    for key, value in dict(raw).items():
+        text = str(value or "").strip()
+        if text:
+            answers[str(key)] = text
+    return answers
+
+
 def attach_library_resume(db: Database, settings, application: dict[str, Any],
                           family: str | None) -> tuple[Path | None, str]:
     """Attachment for an application, falling back to the role-family library."""

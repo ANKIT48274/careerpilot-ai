@@ -121,6 +121,12 @@ search:
     max: null
   freshness_days: 60
   max_jobs_per_source: 500
+  # Public LinkedIn guest job search: login-free search pages, discovery only.
+  # Keywords default to the first four search roles; pages are 25 jobs each.
+  linkedin_guest: true
+  linkedin_location: "India"
+  linkedin_pages: 1
+  linkedin_detail_limit: 12
   title_filter_enabled: true
   # Tokens that make a title clearly irrelevant even if it shares a role keyword.
   title_exclude_tokens: ["director", "vp ", "vice president", "head of", "principal", "staff engineer",
@@ -188,6 +194,10 @@ apply:
     soc: /home/ankit/Documents/resume/02_Ankit_Patidar_Cyber_Security_Analyst.pdf
     it_infra: /home/ankit/Documents/resume/04_Ankit_Patidar_Network_Security_Engineer.pdf
   resume_fallback: /home/ankit/Documents/resume/08_Ankit_Patidar_Final_General_Resume.pdf
+  # Answers to the recurring application questions. Only what the candidate
+  # actually said; a question with no answer here stays for the candidate.
+  answers:
+    current_ctc: "1.5 lakh"
 
 scheduler:
   enabled: false            # never auto-enabled; requires explicit CLI approval

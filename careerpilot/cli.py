@@ -1213,7 +1213,8 @@ def cmd_notify(args) -> int:
             except Exception as exc:  # noqa: BLE001
                 raise CLIError(f"WhatsApp Web send failed: {exc}") from exc
             emit(result, args.json,
-                 human=f"WhatsApp message sent to {result['number']} ({result['chars']} chars).")
+                 human=f"WhatsApp message sent to {result['number']} "
+                       f"({result['chars']} chars, {result.get('parts', 1)} part(s)).")
             return EXIT_OK
         raise CLIError(f"unknown whatsapp-web action: {args.action}")
     if args.channel != "whatsapp":

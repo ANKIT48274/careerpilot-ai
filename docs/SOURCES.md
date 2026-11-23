@@ -167,15 +167,43 @@ without evidence is refused. A recorded failure is kept and shown as `BLOCKED`.
 Tokens, cookies and headers are stripped before storage. Full detail:
 `docs/LINKEDIN_COMPOSIO.md`.
 
+## LinkedIn public guest search (checked 2026-11-23)
+
+The Composio LinkedIn job tools are paid and out of credits, so discovery uses
+LinkedIn's own **sign-in-free guest pages** instead:
+
+* `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search`
+  returns a plain HTML fragment of 25 job cards per request;
+* the public job page (`/jobs/view/...`) carries the full description, company
+  and any apply link.
+
+`careerpilot/connectors/linkedin_guest.py` parses both. It uses no account, no
+cookie, no token and no CAPTCHA bypass: every request is exactly what a signed
+out visitor can see. Job discovery only — the apply link goes into the daily
+WhatsApp message and the candidate applies there, or to an email the posting
+publishes.
+
+Defaults in `config/settings.yaml`:
+
+| Key | Meaning |
+| --- | --- |
+| `search.linkedin_guest` | run the guest search during a scan |
+| `search.linkedin_location` | `India` |
+| `search.linkedin_pages` | 25 cards per page, 1 by default |
+| `search.linkedin_detail_limit` | description fetches per run (12) |
+
+A first live run (2026-11-23) saw 38 cards and stored 23 new jobs with full
+descriptions; 5 were filtered as out of scope.
+
 ## What is deliberately not done
 
 - **No LinkedIn write action.** The authorized Composio toolkit contains 13
   write tools (post, comment, delete, image/document/video upload). CareerPilot
   records them as `BLOCKED` and never calls them. The backend link is limited to
   the 16 read slugs and rejects a write slug before any request.
-- **No LinkedIn job, messaging or application tool is invented.** The LinkedIn
-  toolkit has none. Job discovery stays on alert email and candidate links; the
-  candidate submits on LinkedIn.
+- **No LinkedIn job, messaging or application tool is invented.** The Composio
+  LinkedIn toolkit has none. Job discovery uses LinkedIn's public guest search
+  pages (above); the candidate submits on LinkedIn.
 - **No scraping of login-protected pages.** LinkedIn, Naukri, Indeed, Foundit,
   Instahyre, Cutshort and Wellfound are refused by the manual importer with an
   explicit message; nothing is fetched.

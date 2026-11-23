@@ -148,8 +148,9 @@ def _notify_whatsapp_web(db: Database, settings) -> dict[str, Any]:
                  {"error": str(exc)[:300]})
         return {"status": "error", "reason": str(exc)[:300]}
     db.audit("scheduler.whatsapp_web", "scheduler", "daily",
-             {"chars": outcome.get("chars", 0)})
-    return {"status": "ok", "chars": outcome.get("chars", 0)}
+             {"chars": outcome.get("chars", 0), "parts": outcome.get("parts", 1)})
+    return {"status": "ok", "chars": outcome.get("chars", 0),
+            "parts": outcome.get("parts", 1)}
 
 
 def run_daily(db: Database, settings, *, dry_run: bool = False, scan_limit: int | None = None) -> dict[str, Any]:

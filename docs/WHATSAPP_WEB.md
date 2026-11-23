@@ -24,8 +24,11 @@ Sends one plain-text message a day to the number in
   can be opened and applied to by hand;
 * jobs with no usable link, listed by company and title.
 
-No attachments, no media, no replies, no other chats. The message is plain text
-and can be long; the sender allows up to 60,000 characters.
+No attachments, no media, no replies, no other chats. A long message is split
+into numbered parts of at most 2,500 characters (`(1/6)`, `(2/6)`, ...) because
+WhatsApp Web silently drops one very large paste. Each part is verified in the
+thread right after sending; if a part never appears the command fails instead of
+reporting a false success.
 
 ## Setup (one time)
 

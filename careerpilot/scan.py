@@ -11,6 +11,7 @@ from .connectors.base import ConnectorHealth, FetchError, PublicHTTPClient
 from .db import Database, now_iso
 from .dedupe import refresh_statuses
 from .matching import analyze_job
+from .models import DiscoveredJob
 from .normalize import normalize_job
 from .profile import load_evidence
 from .requirements import extract_requirements, save_requirements
@@ -153,6 +154,94 @@ def companies_for_kind(db: Database, kind: str, settings) -> list[dict[str, Any]
     return out
 
 
+def _scan_linkedin_guest(db: Database, settings, prefs: dict[str, Any],
+                         client: PublicHTTPClient, max_jobs: int, dry_run: bool,
+                         summary: dict[str, Any]) -> None:
+    """Discover jobs from the public LinkedIn guest search (no login involved)."""
+    from .connectors.base import title_matches
+    from .connectors.linkedin_guest import LinkedInGuestConnector
+
+    roles = prefs.get("roles", []) or []
+    keywords = [str(k) for k in (settings.get("search.linkedin_keywords") or roles[:4]) if str(k).strip()]
+    if not keywords:
+        return
+    location = str(settings.get("search.linkedin_location", "India"))
+    pages = int(settings.get("search.linkedin_pages", 1))
+    detail_limit = int(settings.get("search.linkedin_detail_limit", 12))
+    exclude = settings.get("search.title_exclude_tokens", [])
+    connector = LinkedInGuestConnector(client=client)
+    source_id = f"linkedin_guest:{location}"
+    started = now_iso()
+    t0 = time.monotonic()
+    try:
+        cards = _retry(settings, connector.search_cards, keywords, location, pages=pages)
+        relevant = [c for c in cards if title_matches(c["title"], roles or keywords, exclude)]
+        new = updated = dup = failed = filtered = 0
+        if not dry_run:
+            for index, card in enumerate(relevant):
+                detail: dict[str, Any] = {}
+                if index < detail_limit:
+                    try:
+                        detail = _retry(settings, connector.detail, card["source_url"])
+                    except Exception:  # noqa: BLE001 - card data is still usable
+                        detail = {}
+                raw = DiscoveredJob(
+                    source_platform="linkedin",
+                    source_url=card["source_url"],
+                    company_name=card.get("company_name") or "LinkedIn employer",
+                    title=card["title"],
+                    description=detail.get("description") or "",
+                    location=card.get("location") or "",
+                    published_date=card.get("published_date"),
+                    official_url=card["source_url"],
+                    application_url=detail.get("apply_url") or card["source_url"],
+                    source_job_ref=card.get("source_job_ref"),
+                )
+                normalized = normalize_job(raw, preferences=prefs)
+                if _exceeds_experience(normalized, prefs):
+                    filtered += 1
+                    continue
+                if _outside_location_scope(normalized):
+                    filtered += 1
+                    continue
+                normalized.company_id = ensure_company(db, normalized.company_name)
+                try:
+                    outcome = store_job(db, normalized)
+                    save_requirements(db, outcome["job_id"],
+                                      extract_requirements(normalized.description, normalized.title))
+                except Exception as exc:  # noqa: BLE001 - one bad card must not abort
+                    failed += 1
+                    summary["errors"].append(f"{source_id}: store failed: {exc}")
+                    continue
+                if outcome["action"] == "new":
+                    new += 1
+                elif outcome["action"] == "updated":
+                    updated += 1
+                else:
+                    dup += 1
+        duration = int((time.monotonic() - t0) * 1000)
+        summary["new"] += new
+        summary["updated"] += updated
+        summary["duplicates"] += dup
+        summary["failed"] += failed
+        summary["filtered"] += filtered
+        summary["sources"].append({
+            "source": source_id, "kind": "linkedin_guest", "company": "LinkedIn search",
+            "seen": len(cards), "new": new, "updated": updated, "duplicates": dup,
+            "filtered": filtered, "failed": failed, "status": "ok", "duration_ms": duration,
+        })
+        if not dry_run:
+            _record_scan(db, source_id, started, "ok", seen=len(cards), new=new,
+                         updated=updated, failed=failed, duration_ms=duration)
+    except Exception as exc:  # noqa: BLE001 - discovery failure must not kill the run
+        message = str(exc)[:400]
+        summary["errors"].append(f"{source_id}: {message}")
+        summary["sources"].append({"source": source_id, "kind": "linkedin_guest",
+                                   "seen": 0, "new": 0, "status": "error", "error": message})
+        if not dry_run:
+            _record_scan(db, source_id, started, "error", failed=1, error=message)
+
+
 def scan_jobs(
     db: Database,
     settings,
@@ -247,6 +336,11 @@ def scan_jobs(
                                  duration_ms=int((time.monotonic() - t0) * 1000))
                     _update_source_health(db, kind, False, message)
         connector.close()
+
+    # Public LinkedIn guest search: no account, no cookies, login-free pages.
+    if (not source_kinds or "linkedin_guest" in source_kinds) and \
+            bool(settings.get("search.linkedin_guest", True)):
+        _scan_linkedin_guest(db, settings, prefs, client, max_jobs, dry_run, summary)
 
     # Candidate-supplied alert feeds
     if not source_kinds or "feed" in source_kinds:

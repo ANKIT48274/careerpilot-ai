@@ -82,6 +82,7 @@ Never put secrets in `config/*.yaml`. Never commit `.env`.
 | --- | --- | --- |
 | `resume_library` | `{}` | role family -> absolute PDF path for rule-based sends |
 | `resume_fallback` | empty | PDF used when the family has no entry |
+| `answers` | `{}` | truthful answers to recurring form questions, e.g. `current_ctc` |
 
 Every path must be an absolute PDF the candidate built through the resume
 harness. The library only fills an empty `resume_ref`; it never overrides an
@@ -106,6 +107,18 @@ application that already points at a tailored file.
 | `desktop` | `true` | `notify-send` when available |
 | `email` | `false` | Email notifications are not configured |
 | `whatsapp_web` | `false` | Local WhatsApp Web text to your own number (see `docs/WHATSAPP_WEB.md`) |
+
+### `search` LinkedIn guest keys
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `linkedin_guest` | `true` | run LinkedIn's public guest job search during a scan |
+| `linkedin_location` | `India` | location passed to the guest search |
+| `linkedin_pages` | `1` | 25 cards per page |
+| `linkedin_detail_limit` | `12` | description fetches per scan (bounded) |
+
+No account, cookie or token is used; only the signed-out pages. See
+`docs/SOURCES.md`.
 
 ### `security`
 

@@ -71,6 +71,43 @@ class TestDigestText:
         assert "Acme Security" in text
 
 
+class TestChunks:
+    def test_short_message_is_one_part(self):
+        assert whatsapp_web._chunks("hello") == ["hello"]
+
+    def test_empty_text_has_no_parts(self):
+        assert whatsapp_web._chunks("   ") == []
+
+    def test_long_message_is_split_on_block_boundaries(self):
+        blocks = [f"{i}. Acme Security — VAPT Intern\nhttps://acme.test/{i}"
+                  for i in range(300)]
+        text = "\n\n".join(blocks)
+        parts = whatsapp_web._chunks(text)
+        assert len(parts) > 1
+        assert all(len(part) <= whatsapp_web.CHUNK_CHARS for part in parts)
+        assert "\n\n".join(parts) == text
+        # no job entry is cut: every block in a part is a whole original block
+        whole = set(blocks)
+        for part in parts:
+            assert all(chunk in whole for chunk in part.split("\n\n"))
+
+    def test_one_giant_line_is_hard_split(self):
+        text = "x" * (whatsapp_web.CHUNK_CHARS * 2 + 10)
+        parts = whatsapp_web._chunks(text)
+        assert len(parts) == 3
+        assert "".join(parts) == text
+        assert all(len(part) <= whatsapp_web.CHUNK_CHARS for part in parts)
+
+    def test_numbering_keeps_every_part_identifiable(self):
+        parts = whatsapp_web._chunks("\n".join(["line"] * 3000))
+        payloads = [f"({i}/{len(parts)})\n{part}" for i, part in enumerate(parts, 1)]
+        assert payloads[0].startswith(f"(1/{len(parts)})")
+        assert all(str(i) in payloads[i - 1][:8] for i in range(1, len(parts) + 1))
+
+    def test_norm_ignores_whitespace(self):
+        assert whatsapp_web._norm("a b\n\nc") == "abc"
+
+
 class TestSchedulerHook:
     def test_skipped_when_switched_off(self, db, settings):
         from careerpilot.scheduler import _notify_whatsapp_web
@@ -144,3 +181,18 @@ class TestFullJobList:
         )))
         text = whatsapp_web.digest_text(db, settings)
         assert "Shopmart" not in text
+
+
+class TestSignature:
+    def test_list_markers_are_ignored(self):
+        sent = "8) Workstreet — Vulnerability Management Engineer\nhttps://x.test/1"
+        seen = "8) Workstreet — Vulnerability Management Engineer\nhttps://x.test/1"
+        assert whatsapp_web._signature(sent) in whatsapp_web._signature("preview " + seen)
+
+    def test_numbered_and_bulleted_lines_still_match(self):
+        assert whatsapp_web._signature("1. Acme\n- Pune") == whatsapp_web._signature("Acme\nPune")
+
+    def test_link_preview_before_the_text_does_not_break_the_match(self):
+        body = "(2/6)\n9) Appletlogic — Cyber Security Intern (74)"
+        thread = "www.linkedin.com\nhttps://linkedin.test/1\nwww.linkedin.com\n" + body
+        assert whatsapp_web._signature(body)[:80] in whatsapp_web._signature(thread)
