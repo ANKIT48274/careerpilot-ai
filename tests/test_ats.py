@@ -353,3 +353,147 @@ class TestWorkableConnector:
         from careerpilot.connectors.workable import WorkableConnector
 
         assert WorkableConnector.PAGE_SIZE <= 20
+
+CERTS = [
+    "HTB Certified Offensive AI Expert (COAE)",
+    "Certified Cybersecurity Foundations (Hackviser)",
+    "Certified Red Team Operations Management (CRTOM)",
+    "Web Application Penetration Tester (AIWAPT)",
+]
+
+
+class TestCertificationAnswers:
+    """Only certifications the candidate really holds are ever ticked."""
+
+    def test_acronym_matches_its_full_certification(self):
+        from careerpilot.ats_browser import certification_matches
+
+        assert certification_matches("COAE", CERTS)
+        assert certification_matches("CRTOM", CERTS)
+
+    def test_full_name_matches(self):
+        from careerpilot.ats_browser import certification_matches
+
+        assert certification_matches("HTB Certified Offensive AI Expert (COAE)", CERTS)
+
+    def test_a_certificate_not_held_is_never_ticked(self):
+        from careerpilot.ats_browser import certification_matches
+
+        assert certification_matches("OSCP", CERTS) is False
+        assert certification_matches("OSCP / OSWE", CERTS) is False
+        assert certification_matches("CRTP", CERTS) is False
+
+    def test_a_generic_word_does_not_match(self):
+        from careerpilot.ats_browser import certification_matches
+
+        assert certification_matches("Security", CERTS) is False
+        assert certification_matches("Certified", CERTS) is False
+
+    def test_two_words_from_the_name_are_enough(self):
+        from careerpilot.ats_browser import certification_matches
+
+        assert certification_matches("Offensive AI", CERTS)
+        assert certification_matches("Penetration Tester", CERTS)
+
+    def test_no_configured_certifications_ticks_nothing(self):
+        from careerpilot.ats_browser import certification_matches
+
+        assert certification_matches("COAE", []) is False
+
+    def test_the_list_comes_from_settings(self, settings):
+        from careerpilot.apply import certifications
+
+        settings.settings["apply"]["certifications"] = CERTS
+        assert certifications(settings) == CERTS
+
+    def test_a_comma_separated_string_still_works(self, settings):
+        from careerpilot.apply import certifications
+
+        settings.settings["apply"]["certifications"] = "COAE, CRTOM"
+        assert certifications(settings) == ["COAE", "CRTOM"]
+
+    def test_missing_setting_means_no_claims(self, settings):
+        from careerpilot.apply import certifications
+
+        settings.settings.get("apply", {}).pop("certifications", None)
+        assert certifications(settings) == []
+
+
+class TestDailyLimitCanBeRemoved:
+    def test_zero_means_no_cap(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(db, settings, make_job, tmp_path)
+        _score(db, job_id, 70)
+        for index in range(5):
+            db.execute(
+                "INSERT INTO ats_attempt(id, job_id, provider, url, status, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (f"ats_zero{index}", job_id, "greenhouse", "https://x", "submitted",
+                 f"{date.today().isoformat()}T09:0{index}:00+05:30",
+                 f"{date.today().isoformat()}T09:0{index}:00+05:30"))
+        settings.settings["apply"]["ats"] = {"daily_limit": 0}
+        decision = ats.evaluate(db, settings, job_id)
+        assert "daily_limit" not in decision["blocking_failures"]
+
+    def test_the_score_floor_still_blocks_without_a_cap(self, db, settings, make_job, tmp_path):
+        job_id, _ = _ready_environment(db, settings, make_job, tmp_path)
+        _score(db, job_id, 10)
+        settings.settings["apply"]["ats"] = {"daily_limit": 0}
+        decision = ats.evaluate(db, settings, job_id)
+        assert decision["eligible"] is False
+        assert "match_score" in decision["blocking_failures"]
+
+
+class TestCertificationCheckboxDom:
+    """Real DOM: the certification group ticks only the held certificates."""
+
+    @pytest.fixture()
+    def browser_page(self):
+        sync_api = pytest.importorskip("playwright.sync_api")
+        with sync_api.sync_playwright() as manager:
+            try:
+                browser = manager.chromium.launch(channel="chrome", headless=True)
+            except Exception:  # noqa: BLE001 - no Chrome in this environment
+                pytest.skip("Chrome is not available for the DOM test")
+            page = browser.new_page()
+            yield page
+            browser.close()
+
+    def test_held_certificates_are_ticked_and_others_are_not(self, browser_page):
+        from careerpilot.ats_browser import _handle_groups
+
+        browser_page.set_content("""
+            <form>
+              <div class="field">
+                <div class="label">* Do you have any of the following certifications?</div>
+                <div class="group">
+                  <label><input type="checkbox" name="certs" value="coae"> COAE</label>
+                  <label><input type="checkbox" name="certs" value="oscp"> OSCP</label>
+                  <label><input type="checkbox" name="certs" value="crtom"> CRTOM</label>
+                </div>
+              </div>
+            </form>""")
+        outcome = FormOutcome(provider="workable", url="x", status="filled")
+        _handle_groups(browser_page, outcome, certifications=CERTS)
+        assert browser_page.is_checked('input[value="coae"]') is True
+        assert browser_page.is_checked('input[value="crtom"]') is True
+        assert browser_page.is_checked('input[value="oscp"]') is False
+        assert outcome.unanswered == []
+
+    def test_a_group_with_no_match_is_left_for_the_candidate(self, browser_page):
+        from careerpilot.ats_browser import _handle_groups
+
+        browser_page.set_content("""
+            <form>
+              <div class="field">
+                <div class="label">* Which certifications do you hold?</div>
+                <div class="group">
+                  <label><input type="checkbox" name="certs" value="oscp"> OSCP</label>
+                  <label><input type="checkbox" name="certs" value="cissp"> CISSP</label>
+                </div>
+              </div>
+            </form>""")
+        outcome = FormOutcome(provider="workable", url="x", status="filled")
+        _handle_groups(browser_page, outcome, certifications=CERTS)
+        assert browser_page.is_checked('input[value="oscp"]') is False
+        assert browser_page.is_checked('input[value="cissp"]') is False
+        assert outcome.filled == []

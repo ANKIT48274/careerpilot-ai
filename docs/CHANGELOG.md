@@ -46,6 +46,23 @@ the machine instead of a fixed clock.
   `tests/test_whatsapp_web.py` covers the retry, the re-typed number and the
   clear failure after the last attempt.
 
+### Added
+
+- **Certification questions are answered from a verified list.**
+  `apply.certifications` holds the certificates the candidate really holds. A
+  form asking "which of the following do you have?" now has exactly those ticked
+  — matched by full name, bracketed acronym, or two words from the name — and
+  every other option, including one the candidate does not hold (OSCP, CISSP),
+  is left untouched. With no configured list nothing is ticked.
+
+### Changed
+
+- **The ATS daily cap can be removed.** `apply.ats.daily_limit: 0` means no cap;
+  the score floor, the 12-hour cooldown, the provider allow-list and the
+  published-email rule still gate every submission. A positive value keeps the
+  old behaviour. The separate email-application cap (`apply policy
+  daily_limit`) is unchanged and still needs its own confirmation phrase.
+
 ## 2.1.0 — 2026-11-18
 
 The Python backend now has a real, read-only LinkedIn link. MCP stays the

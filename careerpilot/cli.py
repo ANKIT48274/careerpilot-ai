@@ -1070,7 +1070,8 @@ def cmd_apply(args) -> int:
                 f"Mode: {policy['mode']} (enabled={policy['enabled']})",
                 f"Allowed families: {', '.join(policy['allowed_families']) or 'all (mode 1/2 only)'}",
                 f"Minimum match score: {policy['min_match_score']}",
-                f"Daily limit: {policy['daily_limit']}",
+                (f"Daily limit: {policy['daily_limit']}" if int(policy['daily_limit']) > 0
+                 else "Daily limit: none (0)"),
                 f"Require published email: {policy['require_published_email']}",
                 f"Signature name: {policy['signature_name'] or '— (drafts keep placeholders)'}",
             ]))
@@ -2115,7 +2116,8 @@ def build_parser() -> argparse.ArgumentParser:
     qq.add_argument("--mode", choices=list(apply_workflow.MODES))
     qq.add_argument("--family", action="append", help="Allowed role family (repeatable)")
     qq.add_argument("--min-score", type=float)
-    qq.add_argument("--daily-limit", type=int)
+    qq.add_argument("--daily-limit", type=int,
+                    help="Applications per day; 0 removes the cap")
     qq.add_argument("--signature-name", help="Public name used to sign application emails")
     qq.add_argument("--allow-unpublished", action="store_true", default=None,
                     help="Allow routes without a published application email (not recommended)")

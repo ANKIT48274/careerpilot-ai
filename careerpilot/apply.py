@@ -272,6 +272,18 @@ def form_answers(settings) -> dict[str, str]:
     return answers
 
 
+def certifications(settings) -> list[str]:
+    """Certifications the candidate actually holds.
+
+    A form asking "which of the following do you have?" only ever has these
+    ticked. An empty list means nothing is ticked at all.
+    """
+    raw = settings.get("apply.certifications", []) or []
+    if isinstance(raw, str):
+        raw = [item.strip() for item in raw.split(",")]
+    return [str(item).strip() for item in raw if str(item).strip()]
+
+
 def attach_library_resume(db: Database, settings, application: dict[str, Any],
                           family: str | None) -> tuple[Path | None, str]:
     """Attachment for an application, falling back to the role-family library."""
@@ -476,7 +488,8 @@ def _policy_allows_send(db: Database, policy: dict[str, Any],
         if not policy.get("enabled"):
             raise ValueError("Rule-based mode is not enabled. Run: careerpilot apply policy --enable")
         sent_today = _daily_sent_count(db)
-        if sent_today >= int(policy["daily_limit"]):
+        daily_cap = int(policy["daily_limit"])
+        if daily_cap > 0 and sent_today >= daily_cap:
             raise ValueError(
                 f"Daily limit reached ({sent_today}/{policy['daily_limit']}). Nothing was sent.")
         if application["status"] not in {"APPLICATION_READY", "USER_APPROVED"}:

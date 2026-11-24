@@ -739,7 +739,49 @@ def _option_locator(page, kind: str, group_name: str, option_index: int):
     return locator.nth(option_index)
 
 
-def _handle_groups(page, outcome: FormOutcome) -> None:
+CERT_QUESTION = re.compile(r"certif|credential|licen[cs]e", re.I)
+# Words that appear in almost every certification name and carry no identity.
+CERT_STOPWORDS = {
+    "certified", "certification", "certificate", "professional", "program",
+    "the", "of", "in", "and", "for", "level", "exam",
+}
+
+
+def _cert_tokens(text: str) -> set[str]:
+    return {
+        token for token in re.findall(r"[a-z0-9+#.]{2,}", (text or "").lower())
+        if token not in CERT_STOPWORDS
+    }
+
+
+def _cert_acronyms(cert: str) -> set[str]:
+    return {_norm(match.group(1)) for match in re.finditer(r"\(([^)]{2,14})\)", cert or "")}
+
+
+def certification_matches(option_text: str, certifications) -> bool:
+    """True only when the form option names a certification the candidate holds.
+
+    Matching is deliberately narrow: the full name, its bracketed acronym, or at
+    least two meaningful words from the name. A single generic word ("security")
+    never matches, and a certification the candidate does not hold ("OSCP") is
+    never ticked just because it is offered.
+    """
+    option = _norm(option_text)
+    if len(option) < 2:
+        return False
+    option_tokens = _cert_tokens(option_text)
+    for cert in certifications or ():
+        name = _norm(cert)
+        if not name:
+            continue
+        if option == name or option in _cert_acronyms(cert):
+            return True
+        if len(option_tokens) >= 2 and option_tokens <= _cert_tokens(cert):
+            return True
+    return False
+
+
+def _handle_groups(page, outcome: FormOutcome, *, certifications=()) -> None:
     reported: set[str] = set()
     for kind in ("radio", "checkbox"):
         for group in _groups(page, kind):
@@ -759,6 +801,24 @@ def _handle_groups(page, outcome: FormOutcome) -> None:
                         choice = next((i for i, option in enumerate(options)
                                        if _norm(option["text"]) == _norm(wanted)), None)
             else:
+                if certifications and CERT_QUESTION.search(question):
+                    # "Which of the following do you have?" — tick only the ones
+                    # that are actually held; anything else stays unticked.
+                    chosen = [index for index, option in enumerate(options)
+                              if certification_matches(option["text"], certifications)]
+                    if chosen:
+                        for index in chosen:
+                            target = _option_locator(page, kind, group["name"], index)
+                            if target is None:
+                                continue
+                            try:
+                                target.check(timeout=4000)
+                                outcome.filled.append(
+                                    f"{question[:60]}: {options[index]['text'][:40]}")
+                            except Exception:  # noqa: BLE001
+                                if group["required"]:
+                                    _note_unanswered(outcome, question)
+                        continue
                 if re.search(r"consent|privacy|terms|acknowledge|declare|confirm", question, re.I):
                     choice = next((i for i, option in enumerate(options)
                                    if CONSENT_OPTION.search(option["text"])), None)
@@ -916,7 +976,8 @@ def _select_country(page, contact, outcome) -> None:
             continue
 
 
-def _fill_greenhouse(page, contact, answers, resume, outcome) -> None:
+def _fill_greenhouse(page, contact, answers, resume, outcome,
+                     certifications=()) -> None:
     page.wait_for_selector("#first_name", timeout=45000)
     standard = (("#first_name", "first_name"), ("#last_name", "last_name"),
                 ("#email", "email"))
@@ -958,10 +1019,11 @@ def _fill_greenhouse(page, contact, answers, resume, outcome) -> None:
 
     _upload_resume(page, resume, outcome)
     _fill_custom_questions(page, contact, answers, outcome, prefix_id="question_")
-    _handle_groups(page, outcome)
+    _handle_groups(page, outcome, certifications=certifications)
 
 
-def _fill_lever(page, contact, answers, resume, outcome) -> None:
+def _fill_lever(page, contact, answers, resume, outcome,
+                certifications=()) -> None:
     page.wait_for_selector('input[name="name"]', timeout=45000)
     for name, key in (("name", "full_name"), ("email", "email"), ("phone", "phone")):
         value = contact.get(key)
@@ -990,18 +1052,20 @@ def _fill_lever(page, contact, answers, resume, outcome) -> None:
 
     _upload_resume(page, resume, outcome)
     _fill_custom_questions(page, contact, answers, outcome)
-    _handle_groups(page, outcome)
+    _handle_groups(page, outcome, certifications=certifications)
 
 
-def _fill_ashby(page, contact, answers, resume, outcome) -> None:
+def _fill_ashby(page, contact, answers, resume, outcome,
+                certifications=()) -> None:
     _open_form(page)
     _fill_standard(page, contact, answers, outcome)
     _select_country(page, contact, outcome)
     _upload_resume(page, resume, outcome)
-    _handle_groups(page, outcome)
+    _handle_groups(page, outcome, certifications=certifications)
 
 
-def _fill_generic(page, contact, answers, resume, outcome) -> None:
+def _fill_generic(page, contact, answers, resume, outcome,
+                  certifications=()) -> None:
     """Any other public board: open the form, then fill by real labels."""
     _dismiss_overlays(page)
     _open_form(page)
@@ -1009,7 +1073,7 @@ def _fill_generic(page, contact, answers, resume, outcome) -> None:
     _fill_standard(page, contact, answers, outcome)
     _select_country(page, contact, outcome)
     _upload_resume(page, resume, outcome)
-    _handle_groups(page, outcome)
+    _handle_groups(page, outcome, certifications=certifications)
 
 
 ADAPTERS = {
@@ -1051,7 +1115,8 @@ def fill_and_maybe_submit(url: str, *, contact: dict[str, str],
                           timeout_ms: int = 45000,
                           code_fetcher: Any | None = None,
                           profile_dir: Path | str | None = None,
-                          handoff_seconds: int = 0) -> FormOutcome:
+                          handoff_seconds: int = 0,
+                          certifications=()) -> FormOutcome:
     """Open a public form, fill it, optionally submit it.
 
     ``profile_dir`` reuses one real Chrome profile instead of a throwaway
@@ -1146,7 +1211,8 @@ def fill_and_maybe_submit(url: str, *, contact: dict[str, str],
                 _save_audit(audit_dir, outcome.to_dict())
                 return outcome
         adapter = ADAPTERS.get(provider, _fill_generic)
-        adapter(page, contact, answers, resume, outcome)
+        adapter(page, contact, answers, resume, outcome,
+                certifications=certifications)
 
         if not outcome.filled and not outcome.unanswered:
             unavailable = _form_unavailable(page) or "no form fields appeared"

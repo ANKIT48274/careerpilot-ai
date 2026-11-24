@@ -72,7 +72,7 @@ def ats_config(settings) -> dict[str, Any]:
     config["providers"] = [str(p) for p in (config.get("providers") or []) if str(p) in SUPPORTED]
     for key in ("min_score", "focus_min_score"):
         config[key] = float(config[key])
-    config["daily_limit"] = int(config["daily_limit"])
+    config["daily_limit"] = max(0, int(config["daily_limit"]))  # 0 = no cap
     config["cooldown_hours"] = int(config["cooldown_hours"])
     config["timeout_seconds"] = int(config["timeout_seconds"])
     return config
@@ -83,7 +83,10 @@ def _limit_reached(db: Database, config: dict[str, Any]) -> bool:
     sent = int(db.scalar(
         "SELECT COUNT(*) FROM ats_attempt WHERE status = 'submitted' AND date(created_at) = ?",
         (today,), default=0))
-    return sent >= int(config["daily_limit"])
+    limit = int(config["daily_limit"])
+    if limit <= 0:
+        return False          # 0 disables the cap; the other gates still apply
+    return sent >= limit
 
 
 def _cooling_down(db: Database, job_id: str, hours: int) -> tuple[bool, str]:
@@ -325,7 +328,7 @@ def attempt_one(db: Database, settings, job_id: str, *,
 
     job = dict(db.one("SELECT * FROM job WHERE id = ?", (job_id,)))
     contact = load_contact(settings, db)
-    from .apply import form_answers
+    from .apply import certifications, form_answers
 
     answers = form_answers(settings)
     resume = library_resume(settings, decision.get("family"))
@@ -348,7 +351,8 @@ def attempt_one(db: Database, settings, job_id: str, *,
         headless=bool(config["headless"]), audit_dir=audit,
         timeout_ms=int(config["timeout_seconds"]) * 1000,
         code_fetcher=code_fetcher, profile_dir=_profile_dir(settings),
-        handoff_seconds=int(config["handoff_seconds"]))
+        handoff_seconds=int(config["handoff_seconds"]),
+        certifications=certifications(settings))
     attempt_id = _record(db, job_id, outcome)
     if outcome.status == "closed":
         db.execute("UPDATE job SET status = 'closed', updated_at = ? WHERE id = ?",

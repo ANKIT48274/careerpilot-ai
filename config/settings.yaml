@@ -239,6 +239,15 @@ apply:
     # The candidate's own reviewed summary, copied verbatim from the general
     # resume; boards like Workable ask for it as a required profile field.
     summary: "Cyber security analyst with hands-on experience in penetration testing, vulnerability assessment and AI security. Tests web, API and network targets, automates security work in Python and has published an OSCP-level VulnHub machine. HTB Certified Offensive AI Expert (COAE, Nov 2026) and HTB Certified Penetration Testing Specialist (CPTS, Dec 2026)."
+  # Certifications the candidate actually holds. A form asking "which of the
+  # following do you have?" only ever has these ticked; every other option is
+  # left alone, so an offered certificate the candidate does not hold (OSCP for
+  # example) is never claimed.
+  certifications:
+    - HTB Certified Offensive AI Expert (COAE)
+    - Certified Cybersecurity Foundations (Hackviser)
+    - Certified Red Team Operations Management (CRTOM)
+    - Web Application Penetration Tester (AIWAPT)
   # Public ATS forms can be filled and submitted without an account. `submit:
   # true` lets the daily run click submit; it still needs the enabled rule_based
   # policy and the one-run SEND authorisation. Providers not listed here are
@@ -252,7 +261,8 @@ apply:
     providers: ["greenhouse", "lever", "ashby", "workable"]
     min_score: 55
     focus_min_score: 45
-    daily_limit: 10
+    daily_limit: 0            # 0 = no cap; min_score, cooldown and the
+                              # published-email rule still gate every submission
     cooldown_hours: 12
     headless: true
     timeout_seconds: 90
