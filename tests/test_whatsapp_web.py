@@ -248,3 +248,90 @@ class TestEmojiTolerance:
         body = "CareerPilot: focus save ho gaya ✅\nJunior Penetration Tester + VAPT"
         thread = "CareerPilot: focus save ho gaya \nJunior Penetration Tester + VAPT"
         assert whatsapp_web._signature(body)[:80] in whatsapp_web._signature(thread)
+
+
+class _FakeLocator:
+    def __init__(self, page, kind):
+        self.page = page
+        self.kind = kind
+
+    @property
+    def first(self):
+        return self
+
+    def click(self):
+        self.page.calls.append(("click", self.kind))
+
+    def wait_for(self, timeout=0):
+        self.page.calls.append(("wait_for", self.kind))
+
+    def fill(self, value):
+        self.page.calls.append(("fill", self.kind))
+        self.page.filled.append(value)
+
+    def count(self):
+        return self.page.counts.get(self.kind, 1)
+
+
+class _FakePage:
+    """Just enough of the Playwright page for the chat-opening loop."""
+
+    def __init__(self, *, counts=None):
+        self.calls = []
+        self.filled = []
+        self.counts = counts or {}
+        self.reloads = 0
+
+    def locator(self, selector):
+        return _FakeLocator(self, selector)
+
+    def wait_for_selector(self, selector, timeout=0):
+        self.calls.append(("wait_for_selector", selector))
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def reload(self, wait_until=None):
+        self.reloads += 1
+
+
+class TestChatOpenRetry:
+    def test_a_half_loaded_page_is_retried_once(self, monkeypatch):
+        page = _FakePage()
+        ready = {"count": 0}
+
+        def composer_ready(page, timeout_ms):
+            ready["count"] += 1
+            return ready["count"] > 1
+
+        monkeypatch.setattr(whatsapp_web, "_composer_ready", composer_ready)
+        whatsapp_web._open_chat(page, "919876543210")
+        assert ready["count"] == 2
+        assert page.reloads == 1
+
+    def test_the_number_is_typed_again_after_a_reload(self, monkeypatch):
+        page = _FakePage()
+        ready = {"count": 0}
+
+        def composer_ready(page, timeout_ms):
+            ready["count"] += 1
+            return ready["count"] > 1
+
+        monkeypatch.setattr(whatsapp_web, "_composer_ready", composer_ready)
+        whatsapp_web._open_chat(page, "919876543210")
+        assert page.filled == ["919876543210", "919876543210"]
+
+    def test_a_chat_that_never_loads_raises_a_clear_error(self, monkeypatch):
+        page = _FakePage()
+        monkeypatch.setattr(whatsapp_web, "_composer_ready", lambda page, ms: False)
+        with pytest.raises(whatsapp_web.WhatsAppWebError) as excinfo:
+            whatsapp_web._open_chat(page, "919876543210", attempts=2)
+        assert "message box" in str(excinfo.value)
+        assert page.reloads == 1
+
+    def test_no_result_for_the_number_is_reported(self, monkeypatch):
+        page = _FakePage(counts={whatsapp_web.RESULT: 0})
+        monkeypatch.setattr(whatsapp_web, "_composer_ready", lambda page, ms: True)
+        with pytest.raises(whatsapp_web.WhatsAppWebError) as excinfo:
+            whatsapp_web._open_chat(page, "919876543210")
+        assert "no WhatsApp chat found" in str(excinfo.value)

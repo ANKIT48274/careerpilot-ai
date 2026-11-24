@@ -36,6 +36,16 @@ the machine instead of a fixed clock.
   `config/settings.yaml` are now `~/...`.
 - `scripts/bootstrap.sh` writes the current `$USER` as the dashboard username.
 
+### Fixed
+
+- **A half-loaded WhatsApp Web dropped the daily digest.** The run opened the
+  chat, the composer had not mounted yet, and delivery failed with "the chat
+  opened but the message box did not appear" — the digest stayed on the
+  dashboard only. Opening the chat is now retried up to three times with a
+  page reload between attempts, and the error names the chat that failed.
+  `tests/test_whatsapp_web.py` covers the retry, the re-typed number and the
+  clear failure after the last attempt.
+
 ## 2.1.0 — 2026-11-18
 
 The Python backend now has a real, read-only LinkedIn link. MCP stays the

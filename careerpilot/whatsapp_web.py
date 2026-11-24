@@ -256,6 +256,39 @@ def _verify_part(page, body: str, *, expect_len: int, timeout_ms: int = 20000) -
         f"({expect_len} characters) — it may have been dropped by WhatsApp")
 
 
+def _open_chat(page, number: str, *, attempts: int = 3) -> None:
+    """Open the candidate's own chat, retrying a half-loaded WhatsApp Web.
+
+    The composer regularly fails to mount on the first try while the page is
+    still booting (slow network, flaky DNS). A reload and a fresh attempt is
+    enough; after ``attempts`` the caller gets a clear error instead of a
+    message that silently never leaves.
+    """
+    last_error = "the chat opened but the message box did not appear"
+    for attempt in range(1, attempts + 1):
+        if attempt > 1:
+            try:
+                page.reload(wait_until="domcontentloaded")
+                page.wait_for_selector(CHAT_LIST, timeout=30000)
+            except Exception as exc:  # noqa: BLE001
+                last_error = f"WhatsApp Web did not reload: {type(exc).__name__}"
+                continue
+        page.locator(NEW_CHAT).first.click()
+        search = page.locator(SEARCH).first
+        search.wait_for(timeout=15000)
+        search.fill(number)
+        page.wait_for_timeout(2500)
+        results = page.locator(RESULT)
+        if results.count() == 0:
+            raise WhatsAppWebError(
+                f"no WhatsApp chat found for {mask(number)}; check the number")
+        results.first.click()
+        if _composer_ready(page, 20000):
+            return
+        last_error = "the chat opened but the message box did not appear"
+    raise WhatsAppWebError(last_error)
+
+
 def send_text(text: str, *, headless: bool = True, timeout_s: int = 90) -> dict[str, Any]:
     """Send a plain-text message, split into verified parts when it is long."""
     number = configured_number()
@@ -283,18 +316,7 @@ def send_text(text: str, *, headless: bool = True, timeout_s: int = 90) -> dict[
                     "WhatsApp Web did not load the chat list; the session may have "
                     "expired. Run: careerpilot notify whatsapp-web login") from exc
 
-            page.locator(NEW_CHAT).first.click()
-            search = page.locator(SEARCH).first
-            search.wait_for(timeout=15000)
-            search.fill(number)
-            page.wait_for_timeout(2500)
-            results = page.locator(RESULT)
-            if results.count() == 0:
-                raise WhatsAppWebError(
-                    f"no WhatsApp chat found for {mask(number)}; check the number")
-            results.first.click()
-            if not _composer_ready(page, 20000):
-                raise WhatsAppWebError("the chat opened but the message box did not appear")
+            _open_chat(page, number)
 
             sent_chars = 0
             for index, part in enumerate(parts, 1):
