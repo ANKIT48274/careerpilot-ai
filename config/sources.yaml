@@ -50,6 +50,9 @@ boards:
     - {company: "Tailscale", token: "tailscale", domain: "tailscale.com"}
     - {company: "Sumo Logic", token: "sumologic", domain: "sumologic.com"}
     - {company: "Axonius", token: "axonius", domain: "axonius.com"}
+    - {company: "Rubrik", token: "rubrik", domain: "rubrik.com"}
+    - {company: "Wiz", token: "wizinc", domain: "wiz.io"}
+    - {company: "Abnormal Security", token: "abnormalsecurity", domain: "abnormalsecurity.com"}
   lever:
     - {company: "Gopuff", token: "gopuff", domain: "gopuff.com"}
     - {company: "CRED", token: "cred", domain: "cred.club"}

@@ -284,12 +284,67 @@ def certifications(settings) -> list[str]:
     return [str(item).strip() for item in raw if str(item).strip()]
 
 
+def job_resume(settings, job_id: str | None) -> Path | None:
+    """A resume built for this exact job, if one has been exported.
+
+    The file lives in ``apply.resume_jobs_dir`` and is named after the job id,
+    so the resume harness output for one posting can never be attached to
+    another.
+    """
+    raw = settings.get("apply.resume_jobs_dir")
+    if not raw or not job_id:
+        return None
+    folder = Path(str(raw)).expanduser()
+    if not folder.is_absolute() or not folder.is_dir():
+        return None
+    for suffix in RESUME_SUFFIXES:
+        path = folder / f"{job_id}{suffix}"
+        if path.is_file():
+            return path
+    return None
+
+
+def resume_for_job(db: Database, settings, job_id: str,
+                   family: str | None) -> tuple[Path | None, str]:
+    """Resume for one application: built-for-this-job, attached, then family.
+
+    ``apply.tailored_resume_required`` (default on) means the family library is
+    only a starting point: without a resume built for this job the application
+    is blocked instead of going out with a generic file.
+    """
+    application = db.one("SELECT * FROM application WHERE job_id = ?", (job_id,))
+    if application:
+        path, reason = resume_attachment(dict(application))
+        if path is not None:
+            return path, reason
+    built = job_resume(settings, job_id)
+    if built is not None:
+        return built, f"{built.name} (built for this job)"
+    if bool(settings.get("apply.tailored_resume_required", True)):
+        return None, ("no resume built for this job yet; run: careerpilot resume prepare "
+                      "<application-id>, then careerpilot resume generate <application-id>")
+    fallback = library_resume(settings, family)
+    if fallback is None:
+        return None, "no reviewed resume for this family"
+    return fallback, f"{fallback.name} (role-family library)"
+
+
 def attach_library_resume(db: Database, settings, application: dict[str, Any],
                           family: str | None) -> tuple[Path | None, str]:
-    """Attachment for an application, falling back to the role-family library."""
+    """Attachment for an application, honouring the tailored-resume rule."""
     path, reason = resume_attachment(application)
     if path is not None:
         return path, reason
+    built = job_resume(settings, application.get("job_id"))
+    if built is not None and built.is_file():
+        db.execute(
+            "UPDATE application SET resume_ref = ?, updated_at = ? WHERE id = ?",
+            (str(built), now_iso(), application["id"]))
+        updated = dict(db.one("SELECT * FROM application WHERE id = ?", (application["id"],)))
+        return resume_attachment(updated)
+    if bool(settings.get("apply.tailored_resume_required", True)):
+        return None, ("no resume built for this job yet; build it in the resume harness "
+                      "and export it, then retry")
     fallback = library_resume(settings, family)
     if fallback is None:
         return None, reason

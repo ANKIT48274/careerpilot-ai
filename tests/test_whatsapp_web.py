@@ -335,3 +335,101 @@ class TestChatOpenRetry:
         with pytest.raises(whatsapp_web.WhatsAppWebError) as excinfo:
             whatsapp_web._open_chat(page, "919876543210")
         assert "no WhatsApp chat found" in str(excinfo.value)
+
+
+class _HeaderPage:
+    """Page stub for the header and delivery checks."""
+
+    def __init__(self, header="", state="sent"):
+        self.header = header
+        self.state = state
+        self.waits = 0
+
+    def evaluate(self, script):
+        if "header" in script:
+            return self.header
+        return self.state
+
+    def wait_for_timeout(self, ms):
+        self.waits += 1
+
+
+class TestRecipientCheck:
+    def test_message_yourself_chat_is_accepted(self):
+        whatsapp_web._verify_recipient(_HeaderPage(header="Message yourself"), "919876543210")
+
+    def test_the_configured_number_is_accepted(self):
+        whatsapp_web._verify_recipient(_HeaderPage(header="+91 98765 43210"), "919876543210")
+
+    def test_another_person_is_refused_before_anything_is_typed(self):
+        page = _HeaderPage(header="Recruiter HR")
+        with pytest.raises(whatsapp_web.WhatsAppWebError, match="not the configured number"):
+            whatsapp_web._verify_recipient(page, "919876543210")
+
+
+class TestDeliveryCheck:
+    @pytest.mark.parametrize("state", ["sent", "delivered", "read"])
+    def test_a_receipt_passes(self, state):
+        assert whatsapp_web._verify_delivery(_HeaderPage(state=state)) == state
+
+    def test_a_rejected_bubble_is_reported_as_not_delivered(self):
+        with pytest.raises(whatsapp_web.WhatsAppWebError, match="rejected"):
+            whatsapp_web._verify_delivery(_HeaderPage(state="failed"), timeout_ms=10)
+
+    def test_a_pending_bubble_is_reported(self):
+        with pytest.raises(whatsapp_web.WhatsAppWebError, match="pending"):
+            whatsapp_web._verify_delivery(_HeaderPage(state="pending"), timeout_ms=10)
+
+    def test_no_receipt_is_not_treated_as_sent(self):
+        with pytest.raises(whatsapp_web.WhatsAppWebError, match="no delivery receipt"):
+            whatsapp_web._verify_delivery(_HeaderPage(state="unknown"), timeout_ms=10)
+
+
+class _Overrides:
+    def __init__(self, base, values):
+        self.base = base
+        self.values = values
+
+    def get(self, key, default=None):
+        if key in self.values:
+            return self.values[key]
+        return self.base.get(key, default)
+
+    def __getattr__(self, name):
+        return getattr(self.base, name)
+
+
+class TestDigestCap:
+    def test_a_long_list_is_capped_and_says_how_many_remain(self, db, settings, make_job):
+        from careerpilot.normalize import normalize_job
+        from careerpilot.store import store_job
+
+        for index in range(5):
+            url = f"https://boards.greenhouse.io/acme/jobs/{index}"
+            store_job(db, normalize_job(make_job(
+                title=f"VAPT Intern {index}", source_url=url,
+                official_url=url, application_url=url,
+                location=f"Pune {index}",
+                description=" ".join([f"duty{index}_{n}" for n in range(8)])
+                + " python linux burp suite nmap",
+            )))
+        capped = _Overrides(settings, {"notifications.whatsapp_max_jobs": 2})
+        text = whatsapp_web.digest_text(db, capped)
+        assert "… aur 3" in text
+
+    def test_the_whole_message_respects_the_character_cap(self, db, settings, make_job):
+        from careerpilot.normalize import normalize_job
+        from careerpilot.store import store_job
+
+        for index in range(30):
+            url = f"https://boards.greenhouse.io/acme/jobs/{index}"
+            store_job(db, normalize_job(make_job(
+                title=f"Security Analyst {index}", source_url=url,
+                official_url=url, application_url=url,
+                location=f"Chennai {index}",
+                description=" ".join([f"duty{index}_{n}" for n in range(8)])
+                + " python linux burp suite nmap",
+            )))
+        capped = _Overrides(settings, {"notifications.whatsapp_max_chars": 400})
+        text = whatsapp_web.digest_text(db, capped)
+        assert len(text) <= 400

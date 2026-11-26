@@ -59,11 +59,20 @@ for automatic sends and are never relaxed by policy:
 | `duplicate_application` / `recipient_history` | no prior submission and no recent contact |
 | resume | `resume_ref` is an absolute PDF path that exists, is non-empty, under 8 MiB, and starts with `%PDF-` |
 
-If `resume_ref` is empty, the send falls back to `apply.resume_library` in
-`config/settings.yaml`: a role family maps to a resume the candidate already
-built and reviewed through the resume harness, with `apply.resume_fallback` as
-the last resort. The chosen path is written back to the application, so the
-audit trail names the exact file that was attached.
+The resume must belong to **this** posting. Resolution order:
+
+1. `application.resume_ref` — written when `careerpilot resume generate` exports
+   the harness output for this application.
+2. `apply.resume_jobs_dir` / `<job_id>.pdf` — a resume built for this job and
+   exported under the job id.
+3. The role-family library (`apply.resume_library`) — only when
+   `apply.tailored_resume_required` is `false`.
+
+With `apply.tailored_resume_required: true` (the default) an application with no
+resume of its own is blocked, not sent with a generic file. The reason names the
+two commands that build one (`careerpilot resume prepare`, then
+`careerpilot resume generate`). The chosen path is written back to the
+application, so the audit trail names the exact file that was attached.
 
 The resume is attached as a real PDF attachment. If the library has no match and
 `resume_ref` is empty, the application stays in the manual review queue and

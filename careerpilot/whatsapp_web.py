@@ -227,15 +227,120 @@ def _send_part(page, body: str) -> None:
 
 
 def _visible(page) -> str:
-    """Normalised text of the open conversation, scrolled to the newest message."""
+    """Normalised text of the open conversation, without the composer.
+
+    ``#main`` contains the footer with the message box, so reading its
+    ``innerText`` can find the text of a message that is still sitting unsent in
+    the composer. The footer is hidden for the read so the check only sees
+    messages that actually left.
+    """
     page.evaluate(
         "() => { const main = document.querySelector('#main');"
         " const sc = main && [...main.querySelectorAll('div')]"
         "   .find(d => d.scrollHeight > d.clientHeight + 200);"
         " if (sc) sc.scrollTop = sc.scrollHeight; }")
     page.wait_for_timeout(300)
-    return _signature(
-        page.evaluate("() => (document.querySelector('#main')?.innerText || '')"))
+    return _signature(page.evaluate(
+        "() => { const main = document.querySelector('#main');"
+        " if (!main) return '';"
+        " const footer = main.querySelector('footer');"
+        " const previous = footer ? footer.style.display : null;"
+        " if (footer) footer.style.display = 'none';"
+        " const text = main.innerText || '';"
+        " if (footer) footer.style.display = previous || '';"
+        " return text; }"))
+
+
+def _chat_header(page) -> str:
+    return page.evaluate(
+        "() => (document.querySelector('#main header')?.innerText || '')")
+
+
+def _verify_recipient(page, number: str) -> None:
+    """Refuse to type into a chat that is not the configured number.
+
+    The search result list is a broad selector, so a half-loaded WhatsApp Web
+    can open a different conversation. The digest is personal, so the header has
+    to name the configured number or the "Message yourself" chat before a single
+    character is typed.
+    """
+    header = _chat_header(page)
+    tail = digits(number)[-10:]
+    if "message yourself" in header.lower() or (tail and tail in digits(header)):
+        return
+    raise WhatsAppWebError(
+        "the open chat is not the configured number; refusing to send")
+
+
+DELIVERED_STATES = {"sent", "delivered", "read"}
+
+
+def _last_outgoing_state(page) -> str:
+    """State of the newest outgoing bubble: sent, pending, failed or unknown.
+
+    This WhatsApp Web build renders the receipt as an ``aria-label`` inside
+    ``[data-testid="msg-meta"]`` ("Sent", "Delivered", "Read", "Pending") and
+    marks a rejected message with a ``fail-container`` ("Something went wrong").
+    A failed bubble still shows the text in the thread, which is exactly how a
+    dropped digest used to look like a successful send.
+    """
+    return page.evaluate(
+        "() => { const rows = [...document.querySelectorAll('#main [role=\"row\"]')]"
+        " .filter(r => r.querySelector('[data-testid=\"tail-out\"]'));"
+        " const last = rows[rows.length - 1];"
+        " if (!last) return 'missing';"
+        " if (last.querySelector('[data-testid=\"fail-container\"]')"
+        "     || last.querySelector('[aria-label*=\"Something went wrong\"]')) return 'failed';"
+        " const meta = last.querySelector('[data-testid=\"msg-meta\"]');"
+        " const labels = meta ? [...meta.querySelectorAll('[aria-label]')]"
+        "     .map(e => (e.getAttribute('aria-label') || '').toLowerCase()) : [];"
+        " const joined = labels.join(' ');"
+        " if (joined.includes('pending') || last.querySelector('[data-icon=\"msg-time\"]'))"
+        "   return 'pending';"
+        " for (const word of ['read', 'delivered', 'sent'])"
+        "   if (joined.includes(word)) return word;"
+        " return 'unknown'; }")
+
+
+def _verify_delivery(page, *, timeout_ms: int = 25000) -> str:
+    """Wait for a receipt, and treat a rejected bubble as a failure."""
+    deadline = datetime.now().timestamp() + timeout_ms / 1000
+    state = "missing"
+    while datetime.now().timestamp() < deadline:
+        state = _last_outgoing_state(page)
+        if state in DELIVERED_STATES:
+            return state
+        if state == "failed":
+            raise WhatsAppWebError(
+                "WhatsApp rejected the message (\"Something went wrong\"): it is "
+                "in the thread but was never delivered")
+        page.wait_for_timeout(700)
+    if state == "pending":
+        raise WhatsAppWebError(
+            "the message stayed pending: WhatsApp did not accept it, so it never "
+            "reached the phone")
+    raise WhatsAppWebError(
+        f"no delivery receipt appeared ({state}); treat the message as not delivered")
+
+
+def _send_part_with_retry(page, payload: str, *, expect_len: int) -> None:
+    """Send one part, retrying once when WhatsApp rejects the bubble."""
+    try:
+        _send_part(page, payload)
+        _verify_part(page, payload, expect_len=expect_len)
+        _verify_delivery(page)
+        return
+    except WhatsAppWebError as first:
+        if "rejected" not in str(first) and "not delivered" not in str(first):
+            raise
+        page.wait_for_timeout(4000)
+        _send_part(page, payload)
+        _verify_part(page, payload, expect_len=expect_len)
+        try:
+            _verify_delivery(page)
+        except WhatsAppWebError as second:
+            raise WhatsAppWebError(
+                f"{second} (retried once; the digest is still on the dashboard)") from second
 
 
 def _verify_part(page, body: str, *, expect_len: int, timeout_ms: int = 20000) -> None:
@@ -317,13 +422,16 @@ def send_text(text: str, *, headless: bool = True, timeout_s: int = 90) -> dict[
                     "expired. Run: careerpilot notify whatsapp-web login") from exc
 
             _open_chat(page, number)
+            _verify_recipient(page, number)
 
             sent_chars = 0
             for index, part in enumerate(parts, 1):
                 payload = part if total == 1 else f"({index}/{total})\n{part}"
-                _send_part(page, payload)
-                _verify_part(page, payload, expect_len=len(part))
+                _send_part_with_retry(page, payload, expect_len=len(part))
                 sent_chars += len(part)
+                if index < total:
+                    # Rapid-fire parts are what WhatsApp silently throttles.
+                    page.wait_for_timeout(2500)
             _write_marker(logged_in=True, last_sent_at=now_iso(), last_number=mask(number))
             return {"sent": True, "number": mask(number), "chars": sent_chars,
                     "parts": total}
@@ -392,6 +500,14 @@ def _short_reason(reason: Any, limit: int = 120) -> str:
             text = hint + " " + text[len(prefix):].strip()
             break
     return text[:limit]
+
+
+def _setting_int(settings, key: str, default: int) -> int:
+    try:
+        value = int(settings.get(key, default) or default)
+    except (TypeError, ValueError):
+        return default
+    return max(0, value)
 
 
 def digest_text(db: Database, settings, *, today: date | None = None) -> str:
@@ -486,6 +602,16 @@ def digest_text(db: Database, settings, *, today: date | None = None) -> str:
             return f"{head}\n{email}"
         return head
 
+    max_jobs = _setting_int(settings, "notifications.whatsapp_max_jobs", 12)
+    max_chars = _setting_int(settings, "notifications.whatsapp_max_chars", 3000)
+
+    def cap(items: list) -> tuple[list, int]:
+        shown = items[:max_jobs]
+        return shown, max(0, len(items) - len(shown))
+
+    def more(rest: int) -> list[str]:
+        return [f"… aur {rest} — dashboard par"] if rest else []
+
     blocks = [f"CareerPilot — {datetime.now().strftime('%a %d %b %Y')}",
               f"Naye jobs: {new_jobs} | Active: {len(rows)}",
               (f"Aaj ka kaam — auto ho gaya: {len(applied_today)} | "
@@ -499,45 +625,59 @@ def digest_text(db: Database, settings, *, today: date | None = None) -> str:
                     if (e[2].get("application_route") or "") == "ats"]
         email_done = [e for e in applied_today if e not in ats_done]
         if email_done:
+            shown, rest = cap(email_done)
             blocks.append(f"AUTO-APPLY HO GAYA — EMAIL SE ({len(email_done)}):")
             blocks += [entry(i, r, None, a, email=emails.get(r["id"]))
-                       for i, (r, _, a) in enumerate(email_done, 1)]
+                       for i, (r, _, a) in enumerate(shown, 1)]
+            blocks += more(rest)
         if ats_done:
+            shown, rest = cap(ats_done)
             blocks.append(f"AUTO-APPLY HO GAYA — COMPANY FORM SE ({len(ats_done)}):")
-            blocks += [entry(i, r, None, a) for i, (r, _, a) in enumerate(ats_done, 1)]
+            blocks += [entry(i, r, None, a) for i, (r, _, a) in enumerate(shown, 1)]
+            blocks += more(rest)
 
     from . import ats as ats_workflow
 
     pending_ats = ats_workflow.pending(db)
     if pending_ats:
+        shown, rest = cap(pending_ats)
         blocks.append((f"COMPANY FORM — TUMHE KHUD SUBMIT KARNA HAI ({len(pending_ats)}) — "
                        f"captcha ya jawab chahiye tha, isliye ruk gaya:"))
-        for index, item in enumerate(pending_ats, 1):
+        for index, item in enumerate(shown, 1):
             head = f"{index}) {item['company_name']} — {item['title']}"
             reason = _short_reason(item.get("reason"))
             if reason:
                 head += f"\n   {reason}"
             link = item.get("application_url") or item.get("official_url") or item.get("url")
             blocks.append(f"{head}\n{link}" if link else head)
+        blocks += more(rest)
     if emailed:
+        shown, rest = cap(emailed)
         blocks.append((f"TUMHE EMAIL KARNA HAI ({len(emailed)}) — "
                        f"neeche link tap karo, mail apne aap ban jayega:"))
         blocks += [entry(i, r, l, {}, email=emails.get(r["id"]))
-                   for i, (r, l, _) in enumerate(emailed, 1)]
+                   for i, (r, l, _) in enumerate(shown, 1)]
+        blocks += more(rest)
     linked_focus = [item for item in linked if is_focus(item[0])]
     linked_other = [item for item in linked if not is_focus(item[0])]
     if linked_focus:
+        shown, rest = cap(linked_focus)
         blocks.append((f"FOCUS — {focus['label'].upper()} ({len(linked_focus)}) — "
                        f"ye sabse pehle apply karo:"))
-        blocks += [entry(i, r, l, {}) for i, (r, l, _) in enumerate(linked_focus, 1)]
+        blocks += [entry(i, r, l, {}) for i, (r, l, _) in enumerate(shown, 1)]
+        blocks += more(rest)
     if linked_other:
+        shown, rest = cap(linked_other)
         blocks.append((f"BAKI JOBS ({len(linked_other)}) — company ya LinkedIn page kholo:"))
-        blocks += [entry(i, r, l, {}) for i, (r, l, _) in enumerate(linked_other, 1)]
+        blocks += [entry(i, r, l, {}) for i, (r, l, _) in enumerate(shown, 1)]
+        blocks += more(rest)
     if bare:
+        shown, rest = cap(bare)
         blocks.append(f"LINK NAHI MILA ({len(bare)}) — dashboard par search karo:")
-        blocks += [f"• {r['company_name']} — {r['title']}" for r, _, _ in bare]
+        blocks += [f"• {r['company_name']} — {r['title']}" for r, _, _ in shown]
+        blocks += more(rest)
     blocks.append("Dashboard: http://127.0.0.1:8765")
     text = "\n\n".join(blocks)
-    if len(text) > MAX_TEXT:
-        text = text[:MAX_TEXT - 40].rsplit("\n\n", 1)[0] + "\n\n... (poori list dashboard par)"
+    if len(text) > max_chars:
+        text = text[:max_chars - 40].rsplit("\n\n", 1)[0] + "\n\n… (poori list dashboard par)"
     return text

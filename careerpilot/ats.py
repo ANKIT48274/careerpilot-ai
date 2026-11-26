@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from . import roles as role_taxonomy
-from .apply import get_policy, library_resume
+from .apply import get_policy, resume_for_job
 from .contact import load_contact, missing_contact
 from .db import Database, new_id, now_iso
 from .focus import is_focus_title
@@ -156,9 +156,9 @@ def evaluate(db: Database, settings, job_id: str, *, config: dict[str, Any] | No
             f"score {score:.1f} vs minimum {floor:.1f}"
             + (" (focus role)" if focus and floor != config["min_score"] else ""))
 
-    resume = library_resume(settings, family)
+    resume, resume_reason = resume_for_job(db, settings, job_id, family)
     add("resume", resume is not None,
-        f"resume ready: {resume.name}" if resume else "no reviewed resume for this family")
+        f"resume ready: {resume.name}" if resume else resume_reason)
 
     missing = missing_contact(settings, db)
     add("contact", not missing,
@@ -331,7 +331,7 @@ def attempt_one(db: Database, settings, job_id: str, *,
     from .apply import certifications, form_answers
 
     answers = form_answers(settings)
-    resume = library_resume(settings, decision.get("family"))
+    resume, _ = resume_for_job(db, settings, job_id, decision.get("family"))
     audit = _audit_dir(settings, job_id)
     wants_submit = bool(config["submit"] if submit is None else submit)
     code_fetcher = None

@@ -15,6 +15,7 @@ from careerpilot.ats_browser import (
     detect_provider,
 )
 from careerpilot.contact import save_contact
+from careerpilot.db import now_iso
 from careerpilot.gmail.verify_code import extract_code
 from careerpilot.normalize import normalize_job
 from careerpilot.store import store_job
@@ -124,7 +125,9 @@ def _ready_environment(db, settings, make_job, tmp_path, **overrides):
                             "phone": "+911234567890"})
     resume = tmp_path / "resume.pdf"
     resume.write_bytes(b"%PDF-1.4 test")
-    settings.settings.setdefault("apply", {})["resume_fallback"] = str(resume)
+    apply_cfg = settings.settings.setdefault("apply", {})
+    apply_cfg["resume_fallback"] = str(resume)
+    apply_cfg["tailored_resume_required"] = False
     payload = dict(
         title="VAPT Intern", company_name="Acme Security",
         description="Python, Linux, Burp Suite and web application testing.",
@@ -223,7 +226,7 @@ class TestRecording:
                 "VALUES (?,?,?,?,?,?,?,?)",
                 (f"ats_p{index}", job_id, "greenhouse", "https://x", "blocked",
                  "form wants an answer the candidate has not supplied: years",
-                 f"2026-11-23T0{9 + index}:00:00+05:30", f"2026-11-23T0{9 + index}:00:00+05:30"))
+                 now_iso(), now_iso()))
         assert len(ats.pending(db)) == 1
         ats.record_submitted(db, settings, job_id, provider="greenhouse", confirmation="ok")
         assert ats.pending(db) == []
@@ -235,7 +238,7 @@ class TestRecording:
             "INSERT INTO ats_attempt(id, job_id, provider, url, status, created_at, updated_at) "
             "VALUES (?,?,?,?,?,?,?)",
             ("ats_closed", job_id, "greenhouse", "https://x", "blocked",
-             "2026-11-23T09:00:00+05:30", "2026-11-23T09:00:00+05:30"))
+             now_iso(), now_iso()))
         assert ats.pending(db) == []
 
 

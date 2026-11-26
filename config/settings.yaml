@@ -160,6 +160,12 @@ search:
     - "VAPT"
     - "AI security"
     - "security analyst"
+    - "cyber security"
+    - "security engineer"
+    - "application security"
+    - "SOC analyst"
+    - "red team"
+    - "information security"
   workable_per_keyword: 40
   title_filter_enabled: true
   # Tokens that make a title clearly irrelevant even if it shares a role keyword.
@@ -228,6 +234,11 @@ apply:
     soc: ~/Documents/resume/02_Ankit_Patidar_Cyber_Security_Analyst.pdf
     it_infra: ~/Documents/resume/04_Ankit_Patidar_Network_Security_Engineer.pdf
   resume_fallback: ~/Documents/resume/08_Ankit_Patidar_Final_General_Resume.pdf
+  # A resume built for one posting (Resume Harness output), stored as
+  # <job_id>.pdf. While tailored_resume_required is on, the family library is
+  # never attached: an application without its own resume is reported instead.
+  tailored_resume_required: true
+  resume_jobs_dir: "~/Documents/resume/jobs"
   # Answers to the recurring application questions. Only what the candidate
   # actually said; a question with no answer here stays for the candidate.
   answers:
@@ -295,6 +306,8 @@ notifications:
   desktop: true             # uses notify-send when available
   email: false              # not configured; sending requires approved SMTP setup
   whatsapp_web: true        # local WhatsApp Web text to your own number; needs a one-time QR login
+  whatsapp_max_jobs: 12     # jobs listed per section; the rest stay on the dashboard
+  whatsapp_max_chars: 3000  # one or two parts; long rapid-fire parts get throttled
 
 security:
   block_private_networks: true

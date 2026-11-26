@@ -321,7 +321,8 @@ class TestResumeLibrary:
 
     def test_attach_fills_an_empty_resume_reference(self, db, settings, make_job, tmp_path):
         pdf = self._pdf(tmp_path)
-        settings.settings["apply"] = {"resume_library": {"offsec": str(pdf)}}
+        settings.settings["apply"] = {"resume_library": {"offsec": str(pdf)},
+                                      "tailored_resume_required": False}
         outcome = store_job(db, normalize_job(make_job(title="VAPT Intern")))
         app = dict(create_application(db, outcome["job_id"])["application"])
         path, reason = workflow.attach_library_resume(db, settings, app, "offsec")
@@ -331,12 +332,55 @@ class TestResumeLibrary:
         assert row["resume_ref"] == str(pdf)
 
     def test_missing_library_leaves_the_reference_empty(self, db, settings, make_job):
-        settings.settings["apply"] = {}
+        settings.settings["apply"] = {"tailored_resume_required": False}
         outcome = store_job(db, normalize_job(make_job(title="VAPT Intern")))
         app = dict(create_application(db, outcome["job_id"])["application"])
         path, reason = workflow.attach_library_resume(db, settings, app, "offsec")
         assert path is None
         assert "resume_ref is empty" in reason
+
+
+class TestTailoredResume:
+    def test_the_family_library_is_refused_when_a_job_resume_is_required(
+            self, db, settings, make_job, tmp_path):
+        pdf = tmp_path / "resume.pdf"
+        pdf.write_bytes(b"%PDF-1.4\n% family library\n")
+        settings.settings["apply"] = {"resume_library": {"offsec": str(pdf)},
+                                      "tailored_resume_required": True}
+        outcome = store_job(db, normalize_job(make_job(title="VAPT Intern")))
+        app = dict(create_application(db, outcome["job_id"])["application"])
+        path, reason = workflow.attach_library_resume(db, settings, app, "offsec")
+        assert path is None
+        assert "no resume built for this job" in reason
+        row = dict(db.one("SELECT resume_ref FROM application WHERE id = ?", (app["id"],)))
+        assert row["resume_ref"] in (None, "")
+
+    def test_a_resume_named_after_the_job_is_used(self, db, settings, make_job, tmp_path):
+        folder = tmp_path / "jobs"
+        folder.mkdir()
+        outcome = store_job(db, normalize_job(make_job(title="VAPT Intern")))
+        job_id = outcome["job_id"]
+        pdf = folder / f"{job_id}.pdf"
+        pdf.write_bytes(b"%PDF-1.4\n% built for this job\n")
+        settings.settings["apply"] = {"resume_jobs_dir": str(folder),
+                                      "tailored_resume_required": True}
+        app = dict(create_application(db, job_id)["application"])
+        path, reason = workflow.attach_library_resume(db, settings, app, "offsec")
+        assert path == pdf
+        assert "PDF header ok" in reason
+        row = dict(db.one("SELECT resume_ref FROM application WHERE id = ?", (app["id"],)))
+        assert row["resume_ref"] == str(pdf)
+
+    def test_a_resume_for_another_job_is_never_attached(self, db, settings, make_job, tmp_path):
+        folder = tmp_path / "jobs"
+        folder.mkdir()
+        (folder / "job_someone_else.pdf").write_bytes(b"%PDF-1.4\n")
+        outcome = store_job(db, normalize_job(make_job(title="VAPT Intern")))
+        settings.settings["apply"] = {"resume_jobs_dir": str(folder),
+                                      "tailored_resume_required": True}
+        app = dict(create_application(db, outcome["job_id"])["application"])
+        path, _ = workflow.attach_library_resume(db, settings, app, "offsec")
+        assert path is None
 
 
 class TestSignature:
@@ -376,7 +420,8 @@ class TestQueueSends:
 
         pdf = tmp_path / "resume.pdf"
         pdf.write_bytes(b"%PDF-1.4\n% queue test\n")
-        settings.settings["apply"] = {"resume_library": {"offsec": str(pdf)}}
+        settings.settings["apply"] = {"resume_library": {"offsec": str(pdf)},
+                                      "tailored_resume_required": False}
         workflow.set_policy(db, {"mode": "rule_based", "enabled": True,
                                  "allowed_families": ["offsec"],
                                  "signature_name": "Test Candidate"},

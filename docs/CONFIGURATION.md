@@ -81,7 +81,9 @@ Never put secrets in `config/*.yaml`. Never commit `.env`.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `resume_library` | `{}` | role family -> absolute PDF path for rule-based sends |
-| `resume_fallback` | empty | PDF used when the family has no entry |
+| `resume_fallback` | empty | PDF used when the family has no entry (only when the tailored rule is off) |
+| `tailored_resume_required` | `true` | block a send unless the resume was built for that posting |
+| `resume_jobs_dir` | `~/Documents/resume/jobs` | per-job resumes, named `<job_id>.pdf` |
 | `answers` | `{}` | truthful answers to recurring form questions, e.g. `current_ctc` |
 | `ats.enabled` | `true` | allow the public-form auto-apply queue |
 | `ats.submit` | `true` | click submit; `false` fills and stops |

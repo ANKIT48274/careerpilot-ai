@@ -2,6 +2,33 @@
 
 All notable changes to CareerPilot AI.
 
+## Unreleased — 2026-11-26
+
+The digest now proves it was delivered, and no application goes out with a
+generic resume.
+
+### Added
+
+- **Per-job resume rule.** `apply.tailored_resume_required` (default on) blocks
+  a send unless the resume was built for that posting: `application.resume_ref`
+  (written by `careerpilot resume generate`) or
+  `apply.resume_jobs_dir/<job_id>.pdf`. The role-family library is no longer a
+  silent fallback, and the block reason names the two commands that build one.
+- **More boards and keywords.** Verified India-bearing Greenhouse boards
+  (Rubrik, Wiz, Abnormal Security) and six more Workable search keywords.
+
+### Fixed
+
+- **A rejected WhatsApp message looked like a successful send.** The old check
+  only looked for the text in the thread, and `#main` includes the composer, so
+  a bubble WhatsApp marked "Something went wrong" (or one still sitting in the
+  box) passed. The check now reads the receipt (`Sent`/`Delivered`/`Read`) and
+  treats `fail-container` as a failure, retries a rejected part once, and
+  refuses to send when the chat header is not the configured number.
+- **The digest was 25,000 characters in 11 parts, which WhatsApp throttles.**
+  `notifications.whatsapp_max_jobs` (12) and `notifications.whatsapp_max_chars`
+  (3000) cap it at one or two parts, with a pointer to the dashboard.
+
 ## Unreleased — 2026-11-23
 
 Publish-ready: one-command install, a recorded demo, and a schedule that follows
